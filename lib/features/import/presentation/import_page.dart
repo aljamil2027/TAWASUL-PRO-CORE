@@ -1,0 +1,1016 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/app_providers.dart';
+import '../data/app_settings_launcher.dart';
+import '../data/device_contacts_importer.dart';
+import '../data/import_parsers.dart';
+import '../domain/import_models.dart';
+
+enum _ImportFilter { all, newRecords, exactPhone, possibleDuplicate, incompletePhone, serviceCode }
+
+class ImportPage extends ConsumerStatefulWidget {
+  const ImportPage({super.key});
+
+  @override
+  ConsumerState<ImportPage> createState() => _ImportPageState();
+}
+
+class _ImportPageState extends ConsumerState<ImportPage> {
+  final DeviceContactsImporter _deviceContacts = const DeviceContactsImporter();
+  ImportAnalysis? _analysis;
+  String? _jobId;
+  int _step = 0;
+  bool _busy = false;
+  ImportProgress? _progress;
+  String? _error;
+  bool _permissionDenied = false;
+  _ImportFilter _filter = _ImportFilter.all;
+
+  Future<void> _chooseSource(ImportSourceType sourceType) async {
+    if (_busy) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _permissionDenied = false;
+      _filter = _ImportFilter.all;
+      _step = 1;
+      _progress = const ImportProgress(processed: 0, total: 0, phase: 'جارٍ تجهيز المصدر');
+    });
+    try {
+      final repository = await ref.read(importRepositoryProvider.future);
+      final existing = await repository.duplicateSnapshot();
+      final defaultCountryCode = repository.defaultCountryCode;
+      ImportAnalysis analysis;
+      if (sourceType == ImportSourceType.deviceContacts) {
+        final contacts = await _requestDeviceContactsPermission();
+        if (contacts == null) {
+          if (mounted) {
+            setState(() {
+              _busy = false;
+              _step = 0;
+              _progress = null;
+              _error = 'لم يتم منح صلاحية قراءة جهات الاتصال. لم يتم تغيير أي بيانات.';
+            });
+          }
+          return;
+        }
+        analysis = await ImportEngine.analyzeDeviceContacts(
+          sourceLabel: sourceType.arabicLabel,
+          contacts: contacts,
+          existing: existing,
+          defaultCountryCode: defaultCountryCode,
+        );
+      } else {
+        final file = await _pickFile(sourceType);
+        if (file == null) {
+          if (mounted) {
+            setState(() {
+              _busy = false;
+              _step = 0;
+              _progress = null;
+            });
+          }
+          return;
+        }
+        analysis = await ImportEngine.analyzeBytes(
+          sourceType: sourceType,
+          sourceLabel: file.name,
+          bytes: file.bytes,
+          existing: existing,
+          defaultCountryCode: defaultCountryCode,
+        );
+      }
+      final jobId = await repository.createPreviewJob(analysis);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _analysis = analysis;
+        _jobId = jobId;
+        _step = 2;
+        _busy = false;
+        _progress = ImportProgress(
+          processed: analysis.totalRows,
+          total: analysis.totalRows,
+          phase: 'اكتمل التحليل محلياً خلال ${(analysis.elapsedMilliseconds / 1000).toStringAsFixed(1)} ثانية',
+        );
+      });
+      ref.invalidate(importJobsProvider);
+      ref.invalidate(pendingDuplicateCountProvider);
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _step = 0;
+        _permissionDenied = sourceType == ImportSourceType.deviceContacts;
+        _error = _friendlyError(error);
+        _progress = null;
+      });
+    }
+  }
+
+  Future<List<DeviceContactInput>?> _requestDeviceContactsPermission() async {
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('صلاحية جهات الاتصال'),
+        content: const Text(
+          'سيقرأ تواصل برو الأسماء وأرقام الهاتف من جهازك فقط لتحليلها محلياً. '
+          'لن تُرسل البيانات إلى الإنترنت، ولن يتم إنشاء أي سجل قبل أن تراجع المعاينة وتضغط اعتماد الاستيراد.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('متابعة وطلب الصلاحية'),
+          ),
+        ],
+      ),
+    );
+    if (proceed != true) {
+      return null;
+    }
+    final contacts = await _deviceContacts.readContacts();
+    if (contacts == null && mounted) {
+      setState(() => _permissionDenied = true);
+    }
+    return contacts;
+  }
+
+  Future<_PickedImportFile?> _pickFile(ImportSourceType sourceType) async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: switch (sourceType) {
+        ImportSourceType.vcf => <String>['vcf', 'vcard'],
+        ImportSourceType.csv => <String>['csv', 'txt'],
+        ImportSourceType.xlsx => <String>['xlsx'],
+        ImportSourceType.deviceContacts => const <String>[],
+      },
+      withData: true,
+    );
+    if (result == null || result.files.isEmpty) {
+      return null;
+    }
+    final file = result.files.single;
+    final bytes = file.bytes ?? (file.path == null ? null : await File(file.path!).readAsBytes());
+    if (bytes == null || bytes.isEmpty) {
+      throw StateError('تعذر قراءة الملف المحدد.');
+    }
+    return _PickedImportFile(name: file.name, bytes: bytes);
+  }
+
+  String _friendlyError(Object error) {
+    final message = error.toString().replaceFirst(RegExp(r'^Bad state:\s*'), '').trim();
+    return message.isEmpty ? 'تعذر إكمال العملية محلياً.' : message;
+  }
+
+  Future<void> _openAppSettings() async {
+    final opened = await AppSettingsLauncher.open();
+    if (!mounted || opened) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('تعذر فتح إعدادات التطبيق تلقائياً. افتح إعدادات أندرويد ثم اسمح لجهات الاتصال يدوياً.')),
+    );
+  }
+
+  List<ImportCandidate> _filteredCandidates(ImportAnalysis analysis) {
+    return analysis.candidates.where((candidate) {
+      return switch (_filter) {
+        _ImportFilter.all => true,
+        _ImportFilter.newRecords => candidate.classification == ImportClassification.newRecord,
+        _ImportFilter.exactPhone => candidate.classification == ImportClassification.exactPhone,
+        _ImportFilter.possibleDuplicate => candidate.classification == ImportClassification.possibleDuplicate,
+        _ImportFilter.incompletePhone => candidate.classification == ImportClassification.incompletePhone ||
+            candidate.classification == ImportClassification.noPhone,
+        _ImportFilter.serviceCode => candidate.classification == ImportClassification.serviceCode,
+      };
+    }).toList(growable: false);
+  }
+
+  void _setCandidateDecision(ImportCandidate candidate, ImportDecision decision) {
+    final analysis = _analysis;
+    if (analysis == null) {
+      return;
+    }
+    setState(() {
+      _analysis = analysis.withCandidate(candidate.copyWith(decision: decision));
+    });
+  }
+
+  void _setFilter(_ImportFilter filter) {
+    if (_filter == filter) {
+      return;
+    }
+    setState(() => _filter = filter);
+  }
+
+  void _applyBulkDecision(ImportDecision decision, {required bool Function(ImportCandidate) predicate}) {
+    final analysis = _analysis;
+    if (analysis == null || _busy) {
+      return;
+    }
+    final ids = analysis.candidates.where(predicate).map((candidate) => candidate.candidateId);
+    setState(() => _analysis = analysis.withDecisions(ids, decision));
+  }
+
+  void _skipIncompleteAndServices() {
+    _applyBulkDecision(
+      ImportDecision.skip,
+      predicate: (candidate) => candidate.classification == ImportClassification.incompletePhone ||
+          candidate.classification == ImportClassification.noPhone ||
+          candidate.classification == ImportClassification.serviceCode,
+    );
+  }
+
+  void _createAllVisible() {
+    final analysis = _analysis;
+    if (analysis == null) {
+      return;
+    }
+    final visibleIds = _filteredCandidates(analysis).map((candidate) => candidate.candidateId).toSet();
+    _applyBulkDecision(
+      ImportDecision.createNew,
+      predicate: (candidate) => visibleIds.contains(candidate.candidateId),
+    );
+  }
+
+  void _mergeConfirmedPhones() {
+    _applyBulkDecision(
+      ImportDecision.merge,
+      predicate: (candidate) => candidate.classification == ImportClassification.exactPhone &&
+          candidate.primaryMatch?.existingEntityId != null,
+    );
+  }
+
+  Future<void> _commit() async {
+    final analysis = _analysis;
+    final jobId = _jobId;
+    if (analysis == null || jobId == null || analysis.hasUnresolvedReview || _busy) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _step = 2;
+      _error = null;
+      _progress = ImportProgress(processed: 0, total: analysis.totalRows, phase: 'بدء الإدراج الآمن');
+    });
+    try {
+      final repository = await ref.read(importRepositoryProvider.future);
+      await repository.commit(
+        jobId,
+        analysis,
+        onProgress: (progress) {
+          if (mounted) {
+            setState(() => _progress = progress);
+          }
+        },
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _step = 3;
+        _progress = null;
+      });
+      ref.invalidate(importJobsProvider);
+      ref.invalidate(pendingDuplicateCountProvider);
+      ref.invalidate(contactsProvider);
+      ref.invalidate(archivedContactsProvider);
+      ref.invalidate(timelineEventsProvider);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم اعتماد الاستيراد محلياً.')));
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = _friendlyError(error);
+        });
+      }
+    }
+  }
+
+  Future<void> _rollback(ImportJobRecord job) async {
+    if (_busy) {
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('تراجع كامل عن الاستيراد؟'),
+        content: const Text(
+          'ستُحذف السجلات التي أنشأتها العملية وتُستعاد اللقطات السابقة للسجلات المدمجة. '
+          'سيُسجل التراجع في الخط الزمني المحلي.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('تراجع كامل'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _progress = const ImportProgress(processed: 0, total: 1, phase: 'استعادة الحالة السابقة');
+    });
+    try {
+      final repository = await ref.read(importRepositoryProvider.future);
+      await repository.rollback(
+        job.id,
+        onProgress: (progress) {
+          if (mounted) {
+            setState(() => _progress = progress);
+          }
+        },
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _progress = null;
+      });
+      ref.invalidate(importJobsProvider);
+      ref.invalidate(pendingDuplicateCountProvider);
+      ref.invalidate(contactsProvider);
+      ref.invalidate(archivedContactsProvider);
+      ref.invalidate(timelineEventsProvider);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم التراجع الكامل وتسجيل الحدث محلياً.')));
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _progress = null;
+          _error = _friendlyError(error);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final analysis = _analysis;
+    final visibleCandidates = analysis == null ? const <ImportCandidate>[] : _filteredCandidates(analysis);
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('استيراد وتنظيف'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: 'مراجعة التكرارات',
+            onPressed: _busy
+                ? null
+                : () => Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(builder: (_) => const DuplicateReviewPage()),
+                    ),
+            icon: const Icon(Icons.rule_folder_outlined),
+          ),
+        ],
+      ),
+      bottomNavigationBar: _step == 2 && analysis != null
+          ? _ImportCommitBar(
+              analysis: analysis,
+              busy: _busy,
+              onCommit: _commit,
+            )
+          : null,
+      body: CustomScrollView(
+        slivers: <Widget>[
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+            sliver: SliverList(
+              delegate: SliverChildListDelegate(<Widget>[
+                _ImportStepper(currentStep: _step),
+                if (_error != null) ...<Widget>[
+                  const SizedBox(height: 12),
+                  Card(
+                    color: Theme.of(context).colorScheme.errorContainer,
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          Text(_error!),
+                          if (_permissionDenied) ...<Widget>[
+                            const SizedBox(height: 10),
+                            OutlinedButton.icon(
+                              onPressed: _openAppSettings,
+                              icon: const Icon(Icons.settings_outlined),
+                              label: const Text('فتح إعدادات التطبيق'),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                if (_step == 0) _SourceChooser(onChoose: _chooseSource),
+                if (_step == 1) _ProgressCard(progress: _progress, busy: _busy),
+                if (_step == 2 && analysis != null) ...<Widget>[
+                  _AnalysisSummary(analysis: analysis, progress: _progress),
+                  const SizedBox(height: 12),
+                  _AnalysisControls(
+                    analysis: analysis,
+                    filter: _filter,
+                    onFilterChanged: _setFilter,
+                    onSkipIncompleteAndServices: _skipIncompleteAndServices,
+                    onCreateAllVisible: _createAllVisible,
+                    onMergeConfirmedPhones: _mergeConfirmedPhones,
+                  ),
+                ],
+                if (_step == 3) ...<Widget>[
+                  const _CommittedBanner(),
+                  if (_progress != null) ...<Widget>[
+                    const SizedBox(height: 12),
+                    _ProgressCard(progress: _progress, busy: _busy),
+                  ],
+                ],
+              ]),
+            ),
+          ),
+          if (_step == 2 && analysis != null)
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              sliver: SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) => Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: _CandidateCard(
+                      candidate: visibleCandidates[index],
+                      onDecision: _setCandidateDecision,
+                    ),
+                  ),
+                  childCount: visibleCandidates.length,
+                ),
+              ),
+            ),
+          if (_step == 3)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+              sliver: SliverList(
+                delegate: SliverChildListDelegate(<Widget>[
+                  const SizedBox(height: 8),
+                  _ImportHistorySection(onRollback: _rollback, busy: _busy),
+                ]),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PickedImportFile {
+  final String name;
+  final List<int> bytes;
+
+  const _PickedImportFile({required this.name, required this.bytes});
+}
+
+class _ImportStepper extends StatelessWidget {
+  final int currentStep;
+
+  const _ImportStepper({required this.currentStep});
+
+  @override
+  Widget build(BuildContext context) {
+    final labels = <String>['المصدر', 'التحليل والتنظيف', 'المعاينة والاعتماد', 'السجل والتراجع'];
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+        child: Row(
+          children: labels.asMap().entries.map((entry) {
+            final active = entry.key <= currentStep;
+            return Expanded(
+              child: Column(
+                children: <Widget>[
+                  CircleAvatar(
+                    radius: 15,
+                    backgroundColor: active ? Theme.of(context).colorScheme.primary : Colors.grey.shade300,
+                    foregroundColor: active ? Theme.of(context).colorScheme.onPrimary : Colors.black54,
+                    child: Text('${entry.key + 1}'),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(entry.value, textAlign: TextAlign.center, style: Theme.of(context).textTheme.labelSmall),
+                ],
+              ),
+            );
+          }).toList(growable: false),
+        ),
+      ),
+    );
+  }
+}
+
+class _SourceChooser extends StatelessWidget {
+  final ValueChanged<ImportSourceType> onChoose;
+
+  const _SourceChooser({required this.onChoose});
+
+  @override
+  Widget build(BuildContext context) {
+    final sources = <({ImportSourceType type, IconData icon, String label, String detail})>[
+      (type: ImportSourceType.deviceContacts, icon: Icons.contacts_outlined, label: 'جهات اتصال الهاتف', detail: 'قراءة محلية بعد شرح وطلب الصلاحية'),
+      (type: ImportSourceType.vcf, icon: Icons.contact_page_outlined, label: 'ملف VCF', detail: 'vCard 2.1 / 3.0 / 4.0'),
+      (type: ImportSourceType.csv, icon: Icons.table_chart_outlined, label: 'ملف CSV', detail: 'UTF-8 و BOM وفواصل متعددة'),
+      (type: ImportSourceType.xlsx, icon: Icons.grid_on_outlined, label: 'ملف Excel', detail: 'قراءة الجدول الأول محلياً'),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text('اختر مصدراً محلياً', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 6),
+        const Text('لن يتغير أي سجل قبل شاشة المعاينة وقرارك الصريح.'),
+        const SizedBox(height: 14),
+        ...sources.map(
+          (source) => Card(
+            child: ListTile(
+              leading: Icon(source.icon),
+              title: Text(source.label),
+              subtitle: Text(source.detail),
+              trailing: const Icon(Icons.arrow_back_ios_new, size: 18),
+              onTap: () => onChoose(source.type),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ProgressCard extends StatelessWidget {
+  final ImportProgress? progress;
+  final bool busy;
+
+  const _ProgressCard({required this.progress, required this.busy});
+
+  @override
+  Widget build(BuildContext context) {
+    final value = progress;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(value?.phase ?? 'جارٍ التحليل داخل Isolate', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 14),
+            LinearProgressIndicator(value: value == null || value.total == 0 ? null : value.fraction),
+            const SizedBox(height: 10),
+            Text(value == null || value.total == 0 ? 'تحليل وتنظيف البيانات بعيداً عن واجهة المستخدم…' : '${value.processed} / ${value.total}'),
+            if (busy) const SizedBox(height: 16),
+            if (busy) const Text('لا تغلق التطبيق أثناء تجهيز المعاينة.'),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AnalysisSummary extends StatelessWidget {
+  final ImportAnalysis analysis;
+  final ImportProgress? progress;
+
+  const _AnalysisSummary({required this.analysis, required this.progress});
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      color: Theme.of(context).colorScheme.primaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                const Text('معاينة '),
+                Expanded(
+                  child: Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Text(
+                      analysis.sourceLabel,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text('اكتمل التحليل محلياً خلال ${(analysis.elapsedMilliseconds / 1000).toStringAsFixed(1)} ثانية'),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: <Widget>[
+                Chip(label: Text('جديد ${analysis.newCount}')),
+                Chip(label: Text('تطابق برقم ${analysis.exactDuplicateCount}')),
+                Chip(label: Text('متشابه ${analysis.possibleDuplicateCount}')),
+                Chip(label: Text('غير مكتمل ${analysis.incompletePhoneCount}')),
+                Chip(label: Text('بدون رقم ${analysis.noPhoneCount}')),
+                Chip(label: Text('أكواد خدمة ${analysis.serviceCodeCount}')),
+              ],
+            ),
+            if (progress != null && progress!.total > 0) ...<Widget>[
+              const SizedBox(height: 10),
+              LinearProgressIndicator(value: progress!.fraction),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AnalysisControls extends StatelessWidget {
+  final ImportAnalysis analysis;
+  final _ImportFilter filter;
+  final ValueChanged<_ImportFilter> onFilterChanged;
+  final VoidCallback onSkipIncompleteAndServices;
+  final VoidCallback onCreateAllVisible;
+  final VoidCallback onMergeConfirmedPhones;
+
+  const _AnalysisControls({
+    required this.analysis,
+    required this.filter,
+    required this.onFilterChanged,
+    required this.onSkipIncompleteAndServices,
+    required this.onCreateAllVisible,
+    required this.onMergeConfirmedPhones,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final filters = <(_ImportFilter filter, String label, int count)>[
+      (_ImportFilter.all, 'الكل', analysis.totalRows),
+      (_ImportFilter.newRecords, 'جديد', analysis.newCount),
+      (_ImportFilter.exactPhone, 'تطابق برقم', analysis.exactDuplicateCount),
+      (_ImportFilter.possibleDuplicate, 'متشابه', analysis.possibleDuplicateCount),
+      (_ImportFilter.incompletePhone, 'غير مكتمل', analysis.incompletePhoneCount + analysis.noPhoneCount),
+      (_ImportFilter.serviceCode, 'أكواد خدمة', analysis.serviceCodeCount),
+    ];
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text('تصفية المعاينة', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: filters
+                    .map(
+                      (item) => Padding(
+                        padding: const EdgeInsetsDirectional.only(end: 6),
+                        child: ChoiceChip(
+                          label: Text('${item.$2} ${item.$3}'),
+                          selected: filter == item.$1,
+                          onSelected: (_) => onFilterChanged(item.$1),
+                        ),
+                      ),
+                    )
+                    .toList(growable: false),
+              ),
+            ),
+            const Divider(height: 20),
+            Text('قرارات جماعية للفئة المختارة', style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                OutlinedButton.icon(
+                  onPressed: analysis.incompletePhoneCount + analysis.noPhoneCount + analysis.serviceCodeCount == 0
+                      ? null
+                      : onSkipIncompleteAndServices,
+                  icon: const Icon(Icons.skip_next_outlined),
+                  label: const Text('تخطي الأكواد والناقصة'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: analysis.totalRows == 0 ? null : onCreateAllVisible,
+                  icon: const Icon(Icons.person_add_alt_1_outlined),
+                  label: const Text('إنشاء كل الظاهر كجديد'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: analysis.exactDuplicateCount == 0 ? null : onMergeConfirmedPhones,
+                  icon: const Icon(Icons.merge_type_outlined),
+                  label: const Text('دمج التطابقات الرقمية'),
+                ),
+              ],
+            ),
+            if (analysis.hasUnresolvedReview) ...<Widget>[
+              const SizedBox(height: 8),
+              Text(
+                'تبقى ${analysis.reviewCount} بطاقة تحتاج قراراً صريحاً قبل الاعتماد.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ImportCommitBar extends StatelessWidget {
+  final ImportAnalysis analysis;
+  final bool busy;
+  final VoidCallback onCommit;
+
+  const _ImportCommitBar({required this.analysis, required this.busy, required this.onCommit});
+
+  @override
+  Widget build(BuildContext context) {
+    final canCommit = !busy && !analysis.hasUnresolvedReview;
+    return Material(
+      elevation: 10,
+      color: Theme.of(context).colorScheme.surface,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  'سيتم إنشاء ${analysis.createCount} / دمج ${analysis.mergeCount} / تخطي ${analysis.skipCount}',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+              ),
+              FilledButton.icon(
+                onPressed: canCommit ? onCommit : null,
+                icon: busy
+                    ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.check_circle_outline),
+                label: Text(analysis.hasUnresolvedReview ? 'أكمل القرارات' : 'اعتماد الاستيراد'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CandidateCard extends StatelessWidget {
+  final ImportCandidate candidate;
+  final void Function(ImportCandidate candidate, ImportDecision decision) onDecision;
+
+  const _CandidateCard({required this.candidate, required this.onDecision});
+
+  @override
+  Widget build(BuildContext context) {
+    final match = candidate.primaryMatch;
+    final canMerge = match?.existingEntityId != null;
+    final needsReview = candidate.decision == ImportDecision.review;
+    final initialDecision = !canMerge && candidate.decision == ImportDecision.merge
+        ? ImportDecision.review
+        : candidate.decision;
+    final items = <DropdownMenuItem<ImportDecision>>[
+      const DropdownMenuItem(value: ImportDecision.review, child: Text('مراجعة يدوية')),
+      const DropdownMenuItem(value: ImportDecision.createNew, child: Text('إنشاء سجل جديد')),
+      if (canMerge) const DropdownMenuItem(value: ImportDecision.merge, child: Text('دمج مع السجل الموجود')),
+      const DropdownMenuItem(value: ImportDecision.skip, child: Text('تخطي')),
+    ];
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    candidate.row.displayName.isEmpty ? 'بدون اسم' : candidate.row.displayName,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                _classificationChip(context, candidate.classification),
+              ],
+            ),
+            if (candidate.row.organization.isNotEmpty) Text(candidate.row.organization),
+            if (candidate.row.phones.isEmpty)
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text('بدون رقم هاتف'),
+              ),
+            ...candidate.row.phones.map(
+              (phone) => Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Text(phone.rawNumber),
+                    ),
+                    if (phone.isServiceCode)
+                      Text(
+                        'كود خدمة / USSD — يُقترح تخطيه ويمكن تغييره.',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    if (phone.isIncomplete)
+                      Text(
+                        'رقم غير مكتمل: ${phone.incompleteReason ?? 'تعذر تطبيع الرقم'}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            if (match != null) ...<Widget>[
+              const Divider(),
+              Text(match.isIntraFile ? 'تكرار داخل الملف: ${match.existingDisplayName}' : 'السجل الموجود: ${match.existingDisplayName}'),
+              if (match.matchingE164 != null)
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Text('الرقم المطابق: ${match.matchingE164}'),
+                ),
+              if (match.isIntraFile)
+                Text(
+                  'هذا السجل لم يُنشأ بعد؛ الدمج غير متاح هنا. اختر إنشاء أو تخطي صراحةً.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+            ],
+            const SizedBox(height: 8),
+            DropdownButtonFormField<ImportDecision>(
+              initialValue: initialDecision,
+              decoration: InputDecoration(
+                labelText: needsReview ? 'قرار المستخدم مطلوب' : 'الإجراء المقترح',
+              ),
+              items: items,
+              onChanged: (decision) {
+                if (decision != null) {
+                  onDecision(candidate, decision);
+                }
+              },
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(_decisionHint(), style: Theme.of(context).textTheme.bodySmall),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _decisionHint() {
+    return switch (candidate.classification) {
+      ImportClassification.newRecord => 'لا يوجد تطابق؛ سيُنشأ سجل جديد إذا أبقيت القرار المقترح.',
+      ImportClassification.exactPhone || ImportClassification.possibleDuplicate =>
+        candidate.primaryMatch?.existingEntityId == null
+            ? 'التكرار داخل الملف فقط؛ اختر إنشاء أو تخطي، ولا يوجد دمج مع سجل قائم.'
+            : 'يوجد تطابق مع سجل قائم؛ الدمج متاح فقط بعد اختيارك الصريح.',
+      ImportClassification.serviceCode => 'هذا كود خدمة وليس رقماً لشخص؛ القرار المقترح تخطي ويمكن تغييره.',
+      ImportClassification.noPhone => 'بدون رقم هاتف؛ راجع الاسم والبيانات قبل إنشاء السجل أو تخطيه.',
+      ImportClassification.incompletePhone =>
+        'الرقم غير مكتمل؛ راجع الرقم الخام وسبب النقص قبل إنشاء السجل.',
+    };
+  }
+
+  Widget _classificationChip(BuildContext context, ImportClassification classification) {
+    final label = switch (classification) {
+      ImportClassification.newRecord => 'جديد',
+      ImportClassification.exactPhone => 'تطابق رقم مؤكد',
+      ImportClassification.possibleDuplicate => 'تطابق محتمل',
+      ImportClassification.incompletePhone => 'رقم غير مكتمل',
+      ImportClassification.noPhone => 'بدون رقم',
+      ImportClassification.serviceCode => 'كود خدمة',
+    };
+    return Chip(label: Text(label));
+  }
+}
+
+class _CommittedBanner extends StatelessWidget {
+  const _CommittedBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      color: Theme.of(context).colorScheme.primaryContainer,
+      child: const ListTile(
+        leading: Icon(Icons.verified_outlined),
+        title: Text('تم اعتماد الاستيراد'),
+        subtitle: Text('يمكنك مراجعة العملية أو تنفيذ تراجع كامل من سجل العمليات.'),
+      ),
+    );
+  }
+}
+
+class _ImportHistorySection extends ConsumerWidget {
+  final Future<void> Function(ImportJobRecord job) onRollback;
+  final bool busy;
+
+  const _ImportHistorySection({required this.onRollback, required this.busy});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final jobs = ref.watch(importJobsProvider);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text('سجل عمليات الاستيراد', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 8),
+        jobs.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (error, _) => Text(error.toString()),
+          data: (items) {
+            if (items.isEmpty) {
+              return const Text('لا توجد عمليات بعد.');
+            }
+            return Column(
+              children: items
+                  .map(
+                    (job) => Card(
+                      child: ListTile(
+                        leading: const Icon(Icons.history),
+                        title: Text(job.sourceLabel),
+                        subtitle: Text('${job.status.wireValue} • ${job.totalRows} صف • جديد ${job.insertedCount} • دمج ${job.mergedCount} • تخطي ${job.skippedCount}'),
+                        trailing: job.status == ImportJobStatus.committed
+                            ? TextButton(
+                                onPressed: busy ? null : () => onRollback(job),
+                                child: const Text('تراجع'),
+                              )
+                            : null,
+                      ),
+                    ),
+                  )
+                  .toList(growable: false),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class DuplicateReviewPage extends ConsumerWidget {
+  const DuplicateReviewPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('مراجعة التكرارات')),
+      body: FutureBuilder<List<Map<String, Object?>>>(
+        future: _pendingRows(ref),
+        builder: (context, snapshot) {
+          if (!snapshot.hasData) {
+            if (snapshot.hasError) {
+              return Center(child: Text(snapshot.error.toString()));
+            }
+            return const Center(child: CircularProgressIndicator());
+          }
+          final rows = snapshot.data!;
+          if (rows.isEmpty) {
+            return const Center(child: Text('لا توجد تكرارات معلقة.'));
+          }
+          return ListView.separated(
+            padding: const EdgeInsets.all(20),
+            itemCount: rows.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 8),
+            itemBuilder: (context, index) {
+              final row = rows[index];
+              return Card(
+                child: ListTile(
+                  title: Text(row['source_candidate_id'] as String? ?? 'عنصر مستورد'),
+                  subtitle: Text('${row['match_reason']} • ${(row['confidence_score'] as num?)?.toStringAsFixed(2) ?? '0'}'),
+                  trailing: Text(row['status'] as String? ?? 'pending'),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+
+  Future<List<Map<String, Object?>>> _pendingRows(WidgetRef ref) async {
+    final database = await ref.read(encryptedDatabaseProvider.future);
+    return database.database.query('duplicate_candidates', where: 'status = ?', whereArgs: <Object?>['pending'], orderBy: 'created_at_utc DESC');
+  }
+}

@@ -1,0 +1,419 @@
+name: TAWASUL PRO CI
+
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      run_android_proof:
+        description: 'Run the heavyweight Android emulator proof'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  quick:
+    name: "Quick: analyze, test, verify launcher, and build release arm64 APK"
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2.23.0
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+          cache: true
+
+      - name: Configure Gradle cache
+        uses: gradle/actions/setup-gradle@v6.4.1
+
+      - name: Bootstrap Android host
+        run: |
+          set +e
+          ./tool/bootstrap_android.sh 2>&1 | tee /tmp/bootstrap-android.log
+          status=${PIPESTATUS[0]}
+          if [[ "$status" -ne 0 ]]; then
+            {
+              echo '### Android bootstrap diagnostics'
+              echo '```text'
+              cat /tmp/bootstrap-android.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            details="$(tail -n 80 /tmp/bootstrap-android.log)"
+            details=${details//'%'/'%25'}
+            details=${details//$'\r'/'%0D'}
+            details=${details//$'\n'/'%0A'}
+            echo "::error file=tool/bootstrap_android.sh,line=1,title=Android bootstrap diagnostics::${details}"
+          fi
+          exit "$status"
+
+      - name: Upload bootstrap diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: tawasul-pro-bootstrap-diagnostics
+          path: /tmp/bootstrap-android.log
+          if-no-files-found: ignore
+
+      - name: Resolve packages
+        run: |
+          set +e
+          flutter pub get 2>&1 | tee /tmp/pub-get.log
+          status=${PIPESTATUS[0]}
+          {
+            echo '### flutter pub get output'
+            echo '```text'
+            tail -n 120 /tmp/pub-get.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$status" -ne 0 ]]; then
+            while IFS= read -r line; do
+              line=${line//'%'/'%25'}
+              line=${line//$'\r'/'%0D'}
+              line=${line//$'\n'/'%0A'}
+              echo "::error file=pubspec.yaml,line=1,title=flutter pub get::$line"
+            done < <(tail -n 80 /tmp/pub-get.log)
+          fi
+          exit "$status"
+
+      - name: Align resolved Android plugin compile SDK
+        run: ./tool/align_android_compile_sdk.sh
+
+      - name: Verify source contract
+        run: |
+          set -euo pipefail
+          grep -Fq 'version: 0.3.1+5' pubspec.yaml
+          ! grep -R -Fq 'package:sqflite/' lib test integration_test
+          grep -Fq 'createImportJobsSql' lib/core/storage/database_schema.dart
+          grep -Fq 'createDuplicateCandidatesSql' lib/core/storage/database_schema.dart
+          grep -Fq 'gradle-9.6.1-bin.zip' tool/bootstrap_android.sh
+          grep -Fq '<uses-permission android:name="android.permission.READ_CONTACTS" />' tool/bootstrap_android.sh
+          grep -Fq 'openAppSettings' tool/bootstrap_android.sh
+          grep -Fq 'matched_candidate_id' lib/core/storage/database_schema.dart
+          grep -Fq 'FlutterContacts.permissions.request(PermissionType.read)' lib/features/import/data/device_contacts_importer.dart
+          grep -Fq 'serviceCode' lib/features/import/presentation/import_page.dart
+
+      - name: Analyze Dart
+        run: |
+          set +e
+          flutter analyze 2>&1 | tee /tmp/analyze.log
+          status=${PIPESTATUS[0]}
+          if [[ "$status" -ne 0 ]]; then
+            while IFS= read -r line; do
+              line=${line//'%'/'%25'}
+              line=${line//$'\r'/'%0D'}
+              line=${line//$'\n'/'%0A'}
+              echo "::error file=lib/main.dart,line=1,title=flutter analyze::$line"
+            done < <(tail -n 100 /tmp/analyze.log)
+          fi
+          exit "$status"
+
+      - name: Run host tests
+        run: |
+          set +e
+          flutter test --reporter expanded 2>&1 | tee /tmp/flutter-test.log
+          status=${PIPESTATUS[0]}
+          {
+            echo '### flutter test output'
+            echo '```text'
+            tail -n 160 /tmp/flutter-test.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$status" -ne 0 ]]; then
+            details="$(tail -n 160 /tmp/flutter-test.log)"
+            details=${details//'%'/'%25'}
+            details=${details//$'\r'/'%0D'}
+            details=${details//$'\n'/'%0A'}
+            echo "::error file=test/widget_test.dart,line=1,title=flutter test diagnostics::${details}"
+          fi
+          exit "$status"
+
+      - name: Upload host test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: tawasul-pro-host-test-log
+          path: /tmp/flutter-test.log
+          if-no-files-found: ignore
+
+      - name: Build debug APK
+        run: |
+          set +e
+          flutter build apk --debug --target-platform android-arm64 2>&1 | tee /tmp/flutter-build-debug.log
+          status=${PIPESTATUS[0]}
+          {
+            echo '### debug APK build output'
+            echo '```text'
+            tail -n 160 /tmp/flutter-build-debug.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$status" -ne 0 ]]; then
+            details="$(tail -n 160 /tmp/flutter-build-debug.log)"
+            details=${details//'%'/'%25'}
+            details=${details//$'\r'/'%0D'}
+            details=${details//$'\n'/'%0A'}
+            echo "::error file=android/app/build.gradle.kts,line=1,title=debug APK build diagnostics::${details}"
+          fi
+          exit "$status"
+
+      - name: Verify release shrinking configuration
+        run: |
+          set -euo pipefail
+          test -f android/app/proguard-rules.pro
+          grep -Fq 'net.sqlcipher.**' android/app/proguard-rules.pro
+          grep -Fq 'com.davidmartos96.sqflite_sqlcipher.**' android/app/proguard-rules.pro
+          grep -Fq 'com.it_nomads.fluttersecurestorage.**' android/app/proguard-rules.pro
+          grep -Fq 'isMinifyEnabled = true' android/app/build.gradle.kts
+          grep -Fq 'proguard-rules.pro' android/app/build.gradle.kts
+
+      - name: Build release APK (arm64)
+        run: |
+          set +e
+          flutter build apk --release --target-platform android-arm64 2>&1 | tee /tmp/flutter-build-release.log
+          status=${PIPESTATUS[0]}
+          {
+            echo '### release APK build output'
+            echo '```text'
+            tail -n 160 /tmp/flutter-build-release.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$status" -ne 0 ]]; then
+            details="$(tail -n 160 /tmp/flutter-build-release.log)"
+            details=${details//'%'/'%25'}
+            details=${details//$'\r'/'%0D'}
+            details=${details//$'\n'/'%0A'}
+            echo "::error file=android/app/build.gradle.kts,line=1,title=release APK build diagnostics::${details}"
+          fi
+          exit "$status"
+
+      - name: Upload Android build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: tawasul-pro-android-build-logs
+          path: /tmp/flutter-build-*.log
+          if-no-files-found: ignore
+
+      - name: Verify launcher identity with AAPT2
+        run: |
+          set -euo pipefail
+          res=android/app/src/main/res
+          test -f "$res/mipmap-anydpi-v26/ic_launcher.xml"
+          test -f "$res/mipmap-anydpi-v26/ic_launcher_round.xml"
+          test -f "$res/drawable-nodpi/ic_launcher_monochrome.png"
+          test -f "$res/mipmap-xxxhdpi/ic_launcher.png"
+          manifest=android/app/src/main/AndroidManifest.xml
+          grep -Fq 'android:label="@string/app_name"' "$manifest"
+          grep -Fq 'android:icon="@mipmap/ic_launcher"' "$manifest"
+          grep -Fq 'android:roundIcon="@mipmap/ic_launcher_round"' "$manifest"
+          grep -Fq 'TAWASUL PRO' "$res/values/strings.xml"
+          grep -Fq 'تواصل برو' "$res/values-ar/strings.xml"
+          AAPT2="$(find "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/build-tools" -maxdepth 2 -name aapt2 | sort -V | tail -n 1)"
+          test -n "$AAPT2"
+          test -x "$AAPT2"
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          badging=/tmp/tawasul-release-badging.txt
+          resources=/tmp/tawasul-release-resources.txt
+
+          "$AAPT2" dump badging "$apk" | tee "$badging"
+          grep -Fq "application-label:'TAWASUL PRO'" "$badging"
+          grep -Fq "application-label-ar:'تواصل برو'" "$badging"
+          grep -Fq 'application-icon-' "$badging"
+
+          "$AAPT2" dump resources "$apk" > "$resources"
+          python3 - "$apk" "$badging" "$resources" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          apk_path, badging_path, resources_path = sys.argv[1:]
+          resource_dump = Path(resources_path).read_text(encoding='utf-8', errors='replace')
+          badging_dump = Path(badging_path).read_text(encoding='utf-8', errors='replace')
+          targets = {
+              'mipmap/ic_launcher': re.compile(r'\bmipmap/ic_launcher(?:[:\s]|$)'),
+              'mipmap/ic_launcher_round': re.compile(r'\bmipmap/ic_launcher_round(?:[:\s]|$)'),
+              'drawable/ic_launcher_monochrome': re.compile(r'\bdrawable/ic_launcher_monochrome(?:[:\s]|$)'),
+          }
+          paths_by_target = {target: set() for target in targets}
+          current_target = None
+          for raw_line in resource_dump.splitlines():
+              line = raw_line.strip()
+              if line.startswith('resource '):
+                  current_target = next(
+                      (target for target, pattern in targets.items() if pattern.search(line)),
+                      None,
+                  )
+              if current_target is not None:
+                  for match in re.finditer(r'(res/[^\s,)]+)', line):
+                      paths_by_target[current_target].add(match.group(1).rstrip(').'))
+
+          with ZipFile(apk_path) as archive:
+              entries = {info.filename: info.file_size for info in archive.infolist()}
+
+          missing_logical = [target for target, paths in paths_by_target.items() if not paths]
+          if missing_logical:
+              raise SystemExit(f'Missing logical launcher resources in aapt2 dump: {missing_logical}')
+          for target, paths in paths_by_target.items():
+              print(f'{target}: {sorted(paths)}')
+              for resource_path in paths:
+                  if resource_path not in entries or entries[resource_path] <= 0:
+                      raise SystemExit(
+                          f'aapt2 mapped {target} to missing or empty APK entry: {resource_path}'
+                      )
+
+          for resource_path in re.findall(r"application-icon-\d+:'([^']+)'", badging_dump):
+              if resource_path not in entries or entries[resource_path] <= 0:
+                  raise SystemExit(
+                      f'aapt2 badging mapped an application icon to missing or empty APK entry: {resource_path}'
+                  )
+          print('AAPT2 logical launcher resources and shortened APK paths verified.')
+          PY
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: tawasul-pro-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload release arm64 APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: tawasul-pro-release-arm64-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+  run_android_proof:
+    name: Android SQLCipher migration and import proof
+    if: >
+      github.event_name == 'workflow_dispatch' && inputs.run_android_proof == true ||
+      startsWith(github.ref, 'refs/tags/v') ||
+      contains(github.event.head_commit.message, '[android-proof]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Reclaim runner disk for emulator
+        run: |
+          set -euo pipefail
+          # The hosted Ubuntu image includes toolchains that this proof does not
+          # use. The Android emulator reserves 1.2x its userdata size while
+          # creating the partition, so reclaim this space before SDK setup.
+          for path in \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/.ghcup \
+            /usr/share/swift \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/lib/android/sdk/system-images; do
+            if [[ -e "$path" ]]; then
+              sudo rm -rf "$path"
+            fi
+          done
+          df -h "$HOME" /
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2.23.0
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+          cache: true
+
+      - name: Configure Gradle cache
+        uses: gradle/actions/setup-gradle@v6.4.1
+
+      - name: Bootstrap Android host
+        run: |
+          set +e
+          ./tool/bootstrap_android.sh 2>&1 | tee /tmp/bootstrap-android.log
+          status=${PIPESTATUS[0]}
+          if [[ "$status" -ne 0 ]]; then
+            {
+              echo '### Android bootstrap diagnostics'
+              echo '```text'
+              cat /tmp/bootstrap-android.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            details="$(tail -n 80 /tmp/bootstrap-android.log)"
+            details=${details//'%'/'%25'}
+            details=${details//$'\r'/'%0D'}
+            details=${details//$'\n'/'%0A'}
+            echo "::error file=tool/bootstrap_android.sh,line=1,title=Android bootstrap diagnostics::${details}"
+          fi
+          exit "$status"
+
+      - name: Upload proof bootstrap diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: tawasul-pro-proof-bootstrap-diagnostics
+          path: /tmp/bootstrap-android.log
+          if-no-files-found: ignore
+
+      - name: Resolve packages
+        run: |
+          set +e
+          flutter pub get 2>&1 | tee /tmp/pub-get.log
+          status=${PIPESTATUS[0]}
+          {
+            echo '### flutter pub get output'
+            echo '```text'
+            tail -n 120 /tmp/pub-get.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$status" -ne 0 ]]; then
+            while IFS= read -r line; do
+              line=${line//'%'/'%25'}
+              line=${line//$'\r'/'%0D'}
+              line=${line//$'\n'/'%0A'}
+              echo "::error file=pubspec.yaml,line=1,title=flutter pub get::$line"
+            done < <(tail -n 80 /tmp/pub-get.log)
+          fi
+          exit "$status"
+
+      - name: Align resolved Android plugin compile SDK
+        run: ./tool/align_android_compile_sdk.sh
+
+      - name: Run Android integration proofs
+        run: |
+          set +e
+          ./tool/run_android_proof.sh > /tmp/android-proof.log 2>&1
+          status=$?
+          cat /tmp/android-proof.log
+          {
+            echo '### Android integration proof output'
+            echo '```text'
+            tail -n 120 /tmp/android-proof.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          android_details="$(tail -n 120 /tmp/android-proof.log)"
+          android_details=${android_details//'%'/'%25'}
+          android_details=${android_details//$'\r'/'%0D'}
+          android_details=${android_details//$'\n'/'%0A'}
+          if [[ "$status" -ne 0 ]]; then
+            echo "::error file=integration_test/sprint3_import_integration_test.dart,line=1,title=Android integration proof::${android_details}"
+          else
+            echo "::notice file=integration_test/sprint3_import_integration_test.dart,line=1,title=Android integration proof::${android_details}"
+          fi
+          exit "$status"
+
+      - name: Upload Android proof log
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: tawasul-pro-android-proof-log
+          path: /tmp/android-proof.log
+          if-no-files-found: ignore

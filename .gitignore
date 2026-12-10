@@ -1,0 +1,47 @@
+# Dart / Flutter generated state
+.dart_tool/
+.packages
+.pub/
+build/
+coverage/
+.flutter-plugins
+.flutter-plugins-dependencies
+.metadata
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# Environment and credentials
+.env
+.env.*
+*.jks
+.keystore
+*.keystore
+key.properties
+*.pem
+*.p12
+*.pfx
+*.crt
+*.cer
+*.der
+
+# Local databases, contact exports, and backups
+*.vcf
+*.csv
+*.xlsx
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.bak
+*.backup
+*.mdpbak
+
+# Build artifacts
+*.apk
+*.aab

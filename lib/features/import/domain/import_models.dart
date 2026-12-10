@@ -1,0 +1,534 @@
+import '../../../core/identity/identity_models.dart';
+
+/// The four supported local import sources. Values are persisted in SQLCipher,
+/// so changing their wire names would make old import history unreadable.
+enum ImportSourceType { deviceContacts, vcf, csv, xlsx }
+
+enum ImportJobStatus { preview, committed, rolledBack, failed }
+
+enum ImportAction { inserted, merged, skipped }
+
+enum DuplicateMatchReason { exactE164, exactNormalizedName, similarName }
+
+enum DuplicateCandidateStatus { pending, merged, dismissed }
+
+enum ImportClassification {
+  newRecord,
+  exactPhone,
+  possibleDuplicate,
+  incompletePhone,
+  noPhone,
+  serviceCode,
+}
+
+enum ImportDecision { review, createNew, merge, skip }
+
+extension ImportSourceTypeWire on ImportSourceType {
+  String get wireValue => switch (this) {
+        ImportSourceType.deviceContacts => 'device_contacts',
+        ImportSourceType.vcf => 'vcf',
+        ImportSourceType.csv => 'csv',
+        ImportSourceType.xlsx => 'xlsx',
+      };
+
+  String get arabicLabel => switch (this) {
+        ImportSourceType.deviceContacts => 'جهات اتصال الهاتف',
+        ImportSourceType.vcf => 'ملف VCF',
+        ImportSourceType.csv => 'ملف CSV',
+        ImportSourceType.xlsx => 'ملف Excel',
+      };
+
+  static ImportSourceType fromWire(String? value) => switch (value) {
+        'device_contacts' => ImportSourceType.deviceContacts,
+        'vcf' => ImportSourceType.vcf,
+        'xlsx' => ImportSourceType.xlsx,
+        _ => ImportSourceType.csv,
+      };
+}
+
+extension ImportJobStatusWire on ImportJobStatus {
+  String get wireValue => switch (this) {
+        ImportJobStatus.preview => 'preview',
+        ImportJobStatus.committed => 'committed',
+        ImportJobStatus.rolledBack => 'rolled_back',
+        ImportJobStatus.failed => 'failed',
+      };
+
+  static ImportJobStatus fromWire(String? value) => switch (value) {
+        'committed' => ImportJobStatus.committed,
+        'rolled_back' => ImportJobStatus.rolledBack,
+        'failed' => ImportJobStatus.failed,
+        _ => ImportJobStatus.preview,
+      };
+}
+
+extension ImportActionWire on ImportAction {
+  String get wireValue => name;
+
+  static ImportAction fromWire(String? value) => switch (value) {
+        'merged' => ImportAction.merged,
+        'skipped' => ImportAction.skipped,
+        _ => ImportAction.inserted,
+      };
+}
+
+extension DuplicateReasonWire on DuplicateMatchReason {
+  String get wireValue => switch (this) {
+        DuplicateMatchReason.exactE164 => 'exact_e164',
+        DuplicateMatchReason.exactNormalizedName => 'exact_normalized_name',
+        DuplicateMatchReason.similarName => 'similar_name',
+      };
+
+  static DuplicateMatchReason fromWire(String? value) => switch (value) {
+        'exact_e164' => DuplicateMatchReason.exactE164,
+        'similar_name' => DuplicateMatchReason.similarName,
+        _ => DuplicateMatchReason.exactNormalizedName,
+      };
+}
+
+extension DuplicateStatusWire on DuplicateCandidateStatus {
+  String get wireValue => name;
+
+  static DuplicateCandidateStatus fromWire(String? value) => switch (value) {
+        'merged' => DuplicateCandidateStatus.merged,
+        'dismissed' => DuplicateCandidateStatus.dismissed,
+        _ => DuplicateCandidateStatus.pending,
+      };
+}
+
+extension ImportClassificationWire on ImportClassification {
+  String get wireValue => switch (this) {
+        ImportClassification.newRecord => 'new_record',
+        ImportClassification.exactPhone => 'exact_phone',
+        ImportClassification.possibleDuplicate => 'possible_duplicate',
+        ImportClassification.incompletePhone => 'incomplete_phone',
+        ImportClassification.noPhone => 'no_phone',
+        ImportClassification.serviceCode => 'service_code',
+      };
+
+  static ImportClassification fromWire(String? value) => switch (value) {
+        'exact_phone' => ImportClassification.exactPhone,
+        'possible_duplicate' => ImportClassification.possibleDuplicate,
+        'incomplete_phone' => ImportClassification.incompletePhone,
+        'no_phone' => ImportClassification.noPhone,
+        'service_code' => ImportClassification.serviceCode,
+        _ => ImportClassification.newRecord,
+      };
+}
+
+extension ImportDecisionWire on ImportDecision {
+  String get wireValue => name;
+
+  static ImportDecision fromWire(String? value) => switch (value) {
+        'createNew' => ImportDecision.createNew,
+        'merge' => ImportDecision.merge,
+        'skip' => ImportDecision.skip,
+        _ => ImportDecision.review,
+      };
+}
+
+class ImportPhoneValue {
+  final String rawNumber;
+  final String label;
+  final String normalizedE164;
+  final bool isIncomplete;
+  final bool isServiceCode;
+  final String? incompleteReason;
+
+  const ImportPhoneValue({
+    required this.rawNumber,
+    this.label = 'mobile',
+    required this.normalizedE164,
+    required this.isIncomplete,
+    this.isServiceCode = false,
+    this.incompleteReason,
+  });
+
+  Map<String, Object?> toJson() => <String, Object?>{
+        'rawNumber': rawNumber,
+        'label': label,
+        'normalizedE164': normalizedE164,
+        'isIncomplete': isIncomplete,
+        'isServiceCode': isServiceCode,
+        'incompleteReason': incompleteReason,
+      };
+
+  factory ImportPhoneValue.fromJson(Map<String, Object?> json) {
+    return ImportPhoneValue(
+      rawNumber: json['rawNumber'] as String? ?? '',
+      label: json['label'] as String? ?? 'mobile',
+      normalizedE164: json['normalizedE164'] as String? ?? '',
+      isIncomplete: json['isIncomplete'] as bool? ?? false,
+      isServiceCode: json['isServiceCode'] as bool? ?? false,
+      incompleteReason: json['incompleteReason'] as String?,
+    );
+  }
+}
+
+class ImportContactRow {
+  final int rowNumber;
+  final String displayName;
+  final String givenName;
+  final String familyName;
+  final String organization;
+  final String notes;
+  final List<ImportPhoneValue> phones;
+
+  const ImportContactRow({
+    required this.rowNumber,
+    required this.displayName,
+    this.givenName = '',
+    this.familyName = '',
+    this.organization = '',
+    this.notes = '',
+    this.phones = const <ImportPhoneValue>[],
+  });
+
+  bool get hasUsablePhone => phones.any((phone) => phone.normalizedE164.isNotEmpty);
+  bool get hasServiceCode => phones.any((phone) => phone.isServiceCode);
+  bool get hasIncompletePhone => phones.any((phone) => phone.isIncomplete);
+  bool get hasNoPhone => phones.isEmpty;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+        'rowNumber': rowNumber,
+        'displayName': displayName,
+        'givenName': givenName,
+        'familyName': familyName,
+        'organization': organization,
+        'notes': notes,
+        'phones': phones.map((phone) => phone.toJson()).toList(growable: false),
+      };
+
+  factory ImportContactRow.fromJson(Map<String, Object?> json) {
+    final rawPhones = (json['phones'] as List<Object?>? ?? const <Object?>[])
+        .whereType<Map<Object?, Object?>>()
+        .map((phone) => ImportPhoneValue.fromJson(
+              phone.map((key, value) => MapEntry(key.toString(), value)),
+            ))
+        .toList(growable: false);
+    return ImportContactRow(
+      rowNumber: json['rowNumber'] as int? ?? 0,
+      displayName: json['displayName'] as String? ?? '',
+      givenName: json['givenName'] as String? ?? '',
+      familyName: json['familyName'] as String? ?? '',
+      organization: json['organization'] as String? ?? '',
+      notes: json['notes'] as String? ?? '',
+      phones: rawPhones,
+    );
+  }
+}
+
+/// A compact snapshot passed to the duplicate detector isolate. It contains
+/// no database handles, Flutter objects, or secrets.
+class ExistingEntityForDuplicate {
+  final String id;
+  final String displayName;
+  final String normalizedName;
+  final List<String> normalizedPhones;
+
+  const ExistingEntityForDuplicate({
+    required this.id,
+    required this.displayName,
+    required this.normalizedName,
+    required this.normalizedPhones,
+  });
+
+  Map<String, Object?> toJson() => <String, Object?>{
+        'id': id,
+        'displayName': displayName,
+        'normalizedName': normalizedName,
+        'normalizedPhones': normalizedPhones,
+      };
+
+  factory ExistingEntityForDuplicate.fromJson(Map<String, Object?> json) {
+    return ExistingEntityForDuplicate(
+      id: json['id'] as String? ?? '',
+      displayName: json['displayName'] as String? ?? '',
+      normalizedName: json['normalizedName'] as String? ?? '',
+      normalizedPhones: (json['normalizedPhones'] as List<Object?>? ?? const <Object?>[])
+          .whereType<String>()
+          .toList(growable: false),
+    );
+  }
+}
+
+class DuplicateMatch {
+  final String? existingEntityId;
+  final String? matchedCandidateId;
+  final String existingDisplayName;
+  final DuplicateMatchReason reason;
+  final double confidenceScore;
+  final String? matchingE164;
+
+  const DuplicateMatch({
+    this.existingEntityId,
+    this.matchedCandidateId,
+    required this.existingDisplayName,
+    required this.reason,
+    required this.confidenceScore,
+    this.matchingE164,
+  });
+
+  bool get isIntraFile => matchedCandidateId != null;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+        'existingEntityId': existingEntityId,
+        'matchedCandidateId': matchedCandidateId,
+        'existingDisplayName': existingDisplayName,
+        'reason': reason.wireValue,
+        'confidenceScore': confidenceScore,
+        'matchingE164': matchingE164,
+      };
+
+  factory DuplicateMatch.fromJson(Map<String, Object?> json) {
+    return DuplicateMatch(
+      existingEntityId: json['existingEntityId'] as String?,
+      matchedCandidateId: json['matchedCandidateId'] as String?,
+      existingDisplayName: json['existingDisplayName'] as String? ?? '',
+      reason: DuplicateReasonWire.fromWire(json['reason'] as String?),
+      confidenceScore: (json['confidenceScore'] as num?)?.toDouble() ?? 0,
+      matchingE164: json['matchingE164'] as String?,
+    );
+  }
+}
+
+class ImportCandidate {
+  final String candidateId;
+  final ImportContactRow row;
+  final ImportClassification classification;
+  final List<DuplicateMatch> matches;
+  final ImportDecision decision;
+
+  const ImportCandidate({
+    required this.candidateId,
+    required this.row,
+    required this.classification,
+    required this.matches,
+    this.decision = ImportDecision.review,
+  });
+
+  DuplicateMatch? get primaryMatch => matches.isEmpty ? null : matches.first;
+
+  ImportCandidate copyWith({
+    ImportDecision? decision,
+    List<DuplicateMatch>? matches,
+    ImportClassification? classification,
+  }) {
+    return ImportCandidate(
+      candidateId: candidateId,
+      row: row,
+      classification: classification ?? this.classification,
+      matches: matches ?? this.matches,
+      decision: decision ?? this.decision,
+    );
+  }
+
+  Map<String, Object?> toJson() => <String, Object?>{
+        'candidateId': candidateId,
+        'row': row.toJson(),
+        'classification': classification.wireValue,
+        'matches': matches.map((match) => match.toJson()).toList(growable: false),
+        'decision': decision.wireValue,
+      };
+
+  factory ImportCandidate.fromJson(Map<String, Object?> json) {
+    final rawMatches = (json['matches'] as List<Object?>? ?? const <Object?>[])
+        .whereType<Map<Object?, Object?>>()
+        .map((match) => DuplicateMatch.fromJson(
+              match.map((key, value) => MapEntry(key.toString(), value)),
+            ))
+        .toList(growable: false);
+    return ImportCandidate(
+      candidateId: json['candidateId'] as String? ?? '',
+      row: ImportContactRow.fromJson(
+        (json['row'] as Map<Object?, Object?>? ?? const <Object?, Object?>{})
+            .map((key, value) => MapEntry(key.toString(), value)),
+      ),
+      classification: ImportClassificationWire.fromWire(json['classification'] as String?),
+      matches: rawMatches,
+      decision: ImportDecisionWire.fromWire(json['decision'] as String?),
+    );
+  }
+}
+
+class ImportAnalysis {
+  final ImportSourceType sourceType;
+  final String sourceLabel;
+  final List<ImportCandidate> candidates;
+  final int elapsedMilliseconds;
+
+  const ImportAnalysis({
+    required this.sourceType,
+    required this.sourceLabel,
+    required this.candidates,
+    required this.elapsedMilliseconds,
+  });
+
+  int get totalRows => candidates.length;
+  int get newCount => candidates.where((item) => item.classification == ImportClassification.newRecord).length;
+  int get exactDuplicateCount => candidates.where((item) => item.classification == ImportClassification.exactPhone).length;
+  int get possibleDuplicateCount => candidates.where((item) => item.classification == ImportClassification.possibleDuplicate).length;
+  int get incompletePhoneCount => candidates.where((item) => item.classification == ImportClassification.incompletePhone).length;
+  int get noPhoneCount => candidates.where((item) => item.classification == ImportClassification.noPhone).length;
+  int get serviceCodeCount => candidates.where((item) => item.classification == ImportClassification.serviceCode).length;
+  int get reviewCount => candidates.where((item) => item.decision == ImportDecision.review).length;
+  int get createCount => candidates.where((item) => item.decision == ImportDecision.createNew).length;
+  int get mergeCount => candidates.where((item) => item.decision == ImportDecision.merge).length;
+  int get skipCount => candidates.where((item) => item.decision == ImportDecision.skip).length;
+  bool get hasUnresolvedReview => candidates.any((item) => item.decision == ImportDecision.review);
+
+  ImportAnalysis withCandidate(ImportCandidate candidate) {
+    return ImportAnalysis(
+      sourceType: sourceType,
+      sourceLabel: sourceLabel,
+      candidates: candidates
+          .map((item) => item.candidateId == candidate.candidateId ? candidate : item)
+          .toList(growable: false),
+      elapsedMilliseconds: elapsedMilliseconds,
+    );
+  }
+
+  ImportAnalysis withDecisions(Iterable<String> candidateIds, ImportDecision decision) {
+    final ids = candidateIds.toSet();
+    return ImportAnalysis(
+      sourceType: sourceType,
+      sourceLabel: sourceLabel,
+      candidates: candidates
+          .map((item) => ids.contains(item.candidateId) ? item.copyWith(decision: decision) : item)
+          .toList(growable: false),
+      elapsedMilliseconds: elapsedMilliseconds,
+    );
+  }
+}
+
+class ImportJobRecord {
+  final String id;
+  final ImportSourceType sourceType;
+  final String sourceLabel;
+  final ImportJobStatus status;
+  /// The resumable rollback phase. It is separate from [status] so an older
+  /// database can be upgraded without rebuilding its import_jobs CHECK
+  /// constraint: idle, rolling_back, or completed.
+  final String rollbackState;
+  final int totalRows;
+  final int insertedCount;
+  final int mergedCount;
+  final int skippedCount;
+  final String createdAtUtc;
+  final String? committedAtUtc;
+  final String? rolledBackAtUtc;
+
+  const ImportJobRecord({
+    required this.id,
+    required this.sourceType,
+    required this.sourceLabel,
+    required this.status,
+    this.rollbackState = 'idle',
+    required this.totalRows,
+    required this.insertedCount,
+    required this.mergedCount,
+    required this.skippedCount,
+    required this.createdAtUtc,
+    required this.committedAtUtc,
+    required this.rolledBackAtUtc,
+  });
+
+  factory ImportJobRecord.fromRow(Map<String, Object?> row) {
+    return ImportJobRecord(
+      id: row['id'] as String? ?? '',
+      sourceType: ImportSourceTypeWire.fromWire(row['source_type'] as String?),
+      sourceLabel: row['source_label'] as String? ?? '',
+      status: ImportJobStatusWire.fromWire(row['status'] as String?),
+      rollbackState: row['rollback_state'] as String? ?? 'idle',
+      totalRows: row['total_rows'] as int? ?? 0,
+      insertedCount: row['inserted_count'] as int? ?? 0,
+      mergedCount: row['merged_count'] as int? ?? 0,
+      skippedCount: row['skipped_count'] as int? ?? 0,
+      createdAtUtc: row['created_at_utc'] as String? ?? '',
+      committedAtUtc: row['committed_at_utc'] as String?,
+      rolledBackAtUtc: row['rolled_back_at_utc'] as String?,
+    );
+  }
+}
+
+class ImportProgress {
+  final int processed;
+  final int total;
+  final String phase;
+
+  const ImportProgress({
+    required this.processed,
+    required this.total,
+    required this.phase,
+  });
+
+  double get fraction => total == 0 ? 0 : (processed / total).clamp(0, 1).toDouble();
+}
+
+/// Used by the device-contacts adapter and intentionally mirrors only the
+/// fields the local import engine is allowed to read.
+class DeviceContactInput {
+  final String displayName;
+  final String givenName;
+  final String familyName;
+  final String organization;
+  final String notes;
+  final List<ImportPhoneInput> phones;
+
+  const DeviceContactInput({
+    required this.displayName,
+    this.givenName = '',
+    this.familyName = '',
+    this.organization = '',
+    this.notes = '',
+    this.phones = const <ImportPhoneInput>[],
+  });
+}
+
+class ImportPhoneInput {
+  final String number;
+  final String label;
+
+  const ImportPhoneInput({required this.number, this.label = 'mobile'});
+}
+
+/// Identity helper used by the persistence layer. It avoids depending on
+/// application UI models when a source is committed in a background batch.
+class ImportEntityDraft {
+  final String displayName;
+  final String givenName;
+  final String familyName;
+  final String organization;
+  final String notes;
+  final List<ImportPhoneValue> phones;
+
+  const ImportEntityDraft({
+    required this.displayName,
+    required this.givenName,
+    required this.familyName,
+    required this.organization,
+    required this.notes,
+    required this.phones,
+  });
+
+  EntityDraft toEntityDraft() {
+    return EntityDraft(
+      displayName: displayName,
+      givenName: givenName,
+      familyName: familyName,
+      organizationName: organization,
+      notes: notes,
+      phones: phones
+          .where((phone) => phone.normalizedE164.isNotEmpty)
+          .map((phone) => PhoneDraft(
+                rawNumber: phone.rawNumber,
+                label: phone.label,
+                isPrimary: phone == phones.firstWhere(
+                  (item) => item.normalizedE164.isNotEmpty,
+                  orElse: () => phone,
+                ),
+              ))
+          .toList(growable: false),
+    );
+  }
+}
