@@ -906,6 +906,7 @@ WHERE e.id IN ($placeholders)
       entity: entity,
       profile: profile,
       phones: phones,
+      tagNames: row.tags,
     );
   }
 
@@ -950,6 +951,9 @@ WHERE e.id IN ($placeholders)
       ],
       entities.expand((item) => item.phones).toList(growable: false),
     );
+    for (final item in entities) {
+      _queueTagLinks(batch, item.id, item.tagNames);
+    }
   }
 
   void _queueMultiRowInsert(
@@ -1241,6 +1245,20 @@ WHERE ji.job_id = ? AND ji.action IN (?, ?)
 
   void _queueTagLinks(Batch batch, String entityId, List<String> names) {
     for (final name in names.map((item) => item.trim()).where((item) => item.isNotEmpty).toSet()) {
+      final tagId = UuidValue.stable('import-tag-$name');
+      batch.rawInsert(
+        'INSERT OR IGNORE INTO tags '
+        '(id, name, slug, color_hex, icon_key, is_system, created_at_utc) '
+        'VALUES (?, ?, ?, ?, ?, 0, ?)',
+        <Object?>[
+          tagId,
+          name,
+          'import-$tagId',
+          '#0D7A6F',
+          'label',
+          _nowUtc(),
+        ],
+      );
       batch.rawInsert(
         'INSERT OR IGNORE INTO entity_tags (entity_id, tag_id) SELECT ?, id FROM tags WHERE name = ?',
         <Object?>[entityId, name],
@@ -1553,12 +1571,14 @@ class _QueuedImportEntity {
   final Map<String, Object?> entity;
   final Map<String, Object?> profile;
   final List<Map<String, Object?>> phones;
+  final List<String> tagNames;
 
   const _QueuedImportEntity({
     required this.id,
     required this.entity,
     required this.profile,
     required this.phones,
+    required this.tagNames,
   });
 }
 
