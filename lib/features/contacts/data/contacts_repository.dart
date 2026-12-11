@@ -88,6 +88,80 @@ class ContactsRepository {
   Future<List<PhoneOwnershipHistoryRecord>> ownershipHistoryFor(String entityId) =>
       identity.ownershipHistoryFor(entityId);
 
+  Future<List<TrustHistoryRecord>> trustHistoryFor(String entityId) =>
+      identity.trustHistoryFor(entityId);
+
+  Future<void> setTrustLevel(
+    String entityId, {
+    required TrustLevel level,
+    String reason = '',
+    String note = '',
+    String changedBy = 'user',
+  }) {
+    return identity.setTrustLevel(
+      entityId,
+      level: level,
+      reason: reason,
+      note: note,
+      changedBy: changedBy,
+    );
+  }
+
+  Future<void> setPhoneStatus({
+    required String phoneId,
+    required PhoneStatus status,
+  }) {
+    return identity.setPhoneStatus(phoneId: phoneId, status: status);
+  }
+
+  Future<void> addAlias(
+    String entityId, {
+    required ContactAliasType aliasType,
+    required String aliasValue,
+    String note = '',
+  }) {
+    return identity.addAlias(
+      entityId,
+      aliasType: aliasType,
+      aliasValue: aliasValue,
+      note: note,
+    );
+  }
+
+  Future<void> removeAlias(String aliasId) => identity.removeAlias(aliasId);
+
+  Future<void> recordPhoneIdentityChange({
+    required String normalizedNumber,
+    String? previousEntityId,
+    required String previousOwnerName,
+    String? currentEntityId,
+    required String currentOwnerName,
+    String? changedAt,
+    String reason = '',
+    String source = 'app',
+    String notes = '',
+  }) {
+    return identity.recordPhoneIdentityChange(
+      normalizedNumber: normalizedNumber,
+      previousEntityId: previousEntityId,
+      previousOwnerName: previousOwnerName,
+      currentEntityId: currentEntityId,
+      currentOwnerName: currentOwnerName,
+      changedAt: changedAt,
+      reason: reason,
+      source: source,
+      notes: notes,
+    );
+  }
+
+  Future<List<PhoneIdentityHistoryRecord>> phoneIdentityHistoryFor(String entityId) =>
+      identity.phoneIdentityHistoryFor(entityId);
+
+  Future<List<PhoneIdentityHistoryRecord>> phoneIdentityHistoryForNumber(
+    String normalizedNumber,
+  ) =>
+      identity.phoneIdentityHistoryForNumber(normalizedNumber);
+
   Future<void> recordCommunication({
     required String entityId,
     required String channel,

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/app_providers.dart';
 import '../../../core/identity/identity_models.dart';
 import '../../../core/ui/app_copy.dart';
+import '../../../core/ui/ltr_text.dart';
 import '../../import/presentation/import_page.dart';
 import '../domain/contact.dart';
 import 'contact_detail_page.dart';
@@ -138,9 +139,9 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
                   case _ContactFilter.trusted:
                     _showArchived = false;
                     _trustFilter = TrustLevel.trusted;
-                  case _ContactFilter.needsReview:
+                  case _ContactFilter.needsFollowUp:
                     _showArchived = false;
-                    _trustFilter = TrustLevel.needsReview;
+                    _trustFilter = TrustLevel.needsFollowUp;
                 }
               });
             },
@@ -148,7 +149,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
               PopupMenuItem(value: _ContactFilter.all, child: Text(tr(context, 'النشطة', 'Active'))),
               PopupMenuItem(value: _ContactFilter.archived, child: Text(tr(context, 'المؤرشفة', 'Archived'))),
               PopupMenuItem(value: _ContactFilter.trusted, child: Text(tr(context, 'الموثوقة', 'Trusted'))),
-              PopupMenuItem(value: _ContactFilter.needsReview, child: Text(tr(context, 'تحتاج مراجعة', 'Needs review'))),
+              PopupMenuItem(value: _ContactFilter.needsFollowUp, child: Text(tr(context, 'تحتاج متابعة', 'Needs follow-up'))),
             ],
           ),
         ],
@@ -215,7 +216,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
   }
 }
 
-enum _ContactFilter { all, archived, trusted, needsReview }
+enum _ContactFilter { all, archived, trusted, needsFollowUp }
 
 class _ContactsList extends StatelessWidget {
   final List<Contact> contacts;
@@ -288,18 +289,32 @@ class _ContactSubtitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final primaryPhone = contact.primaryPhone;
     final details = <String>[
       if (contact.organization.isNotEmpty) contact.organization,
       if (contact.category.isNotEmpty) contact.category,
-      if (contact.primaryPhone != null) contact.primaryPhone!,
+      ?primaryPhone,
       if (contact.phones.length > 1) '+${contact.phones.length - 1} ${tr(context, 'أرقام أخرى', 'more numbers')}',
     ];
-    return Text(
-      details.isEmpty
-          ? tr(context, 'لا توجد تفاصيل إضافية', 'No additional details')
-          : details.join(' • '),
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
+    if (details.isEmpty) {
+      return Text(tr(context, 'لا توجد تفاصيل إضافية', 'No additional details'));
+    }
+    // The phone runs through LtrText so `+967…` never inverts inside the
+    // Arabic RTL list, while the surrounding copy keeps the ambient RTL.
+    final children = <Widget>[
+      for (var index = 0; index < details.length; index++) ...<Widget>[
+        if (index > 0) const Text(' • '),
+        if (primaryPhone != null && details[index] == primaryPhone)
+          LtrText(primaryPhone, maxLines: 1, overflow: TextOverflow.ellipsis)
+        else
+          Text(details[index], maxLines: 1, overflow: TextOverflow.ellipsis),
+      ],
+    ];
+    return Wrap(
+      spacing: 2,
+      runSpacing: 2,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: children,
     );
   }
 }
@@ -406,12 +421,14 @@ class _TrustChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = switch (level) {
+      TrustLevel.veryTrusted => 'موثوق جداً',
       TrustLevel.trusted => 'موثوق',
-      TrustLevel.normal => 'عادي',
-      TrustLevel.needsReview => 'مراجعة',
-      TrustLevel.suspicious => 'مريب',
+      TrustLevel.needsFollowUp => 'متابعة',
+      TrustLevel.unknown => 'غير معروف',
+      TrustLevel.suspicious => 'مشكوك فيه',
+      TrustLevel.spam => 'مزعج',
       TrustLevel.blocked => 'محظور',
-      TrustLevel.fraud => 'احتيال',
+      TrustLevel.potentialFraud => 'احتيالي محتمل',
     };
     return Chip(
       label: Text(label, style: Theme.of(context).textTheme.labelSmall),

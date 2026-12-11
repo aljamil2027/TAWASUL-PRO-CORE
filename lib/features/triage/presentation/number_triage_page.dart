@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/app_providers.dart';
+import '../../../core/ui/ltr_text.dart';
 import '../domain/triage_models.dart';
 
 /// مركز فرز الأرقام — review, normalize, promote, or bulk-delete numbers
@@ -255,7 +256,19 @@ class _TriageCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 6),
-            Text('المصدر: ${item.sourceLabel}', style: Theme.of(context).textTheme.bodySmall),
+            // Imported filenames (`جهات الاتصال.vcf`) render LTR so the
+            // extension never flips to the front of the label.
+            Wrap(
+              spacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                Text('المصدر:', style: Theme.of(context).textTheme.bodySmall),
+                LtrText(
+                  item.sourceLabel,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
             const SizedBox(height: 10),
             TextFormField(
               key: ValueKey<String>('triage-${item.id}'),

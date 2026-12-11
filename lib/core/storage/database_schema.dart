@@ -62,13 +62,26 @@ CREATE INDEX IF NOT EXISTS idx_contacts_display_name
 ON contacts(display_name)
 ''';
 
+  /// Legacy v0.3.1 `trust_level` column clause. It is kept public so the
+  /// in-place schema rewrite and the upgrade tests can recognize databases
+  /// that still carry the six-state CHECK constraint without ever dropping
+  /// or recreating the `entities` table.
+  static const legacyEntitiesTrustClause =
+      "DEFAULT 'normal' CHECK (trust_level IN ('trusted', 'normal', 'needs_review', 'suspicious', 'blocked', 'fraud'))";
+
+  /// Sprint 1 eight-state trust scale. Existing rows are remapped in place
+  /// (`normal` → `unknown`, `needs_review` → `needs_follow_up`,
+  /// `fraud` → `potential_fraud`) so no contact is misclassified.
+  static const sprint1EntitiesTrustClause =
+      "DEFAULT 'unknown' CHECK (trust_level IN ('very_trusted', 'trusted', 'needs_follow_up', 'unknown', 'suspicious', 'spam', 'blocked', 'potential_fraud'))";
+
   static const createEntitiesSql = '''
 CREATE TABLE IF NOT EXISTS entities (
   id TEXT PRIMARY KEY,
   entity_type TEXT NOT NULL CHECK (entity_type IN ('person', 'organization', 'place', 'project', 'other')),
   display_name TEXT NOT NULL,
   search_normalized TEXT NOT NULL,
-  trust_level TEXT NOT NULL DEFAULT 'normal' CHECK (trust_level IN ('trusted', 'normal', 'needs_review', 'suspicious', 'blocked', 'fraud')),
+  trust_level TEXT NOT NULL $sprint1EntitiesTrustClause,
   is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
   notes TEXT NOT NULL DEFAULT '',
   created_at_utc TEXT NOT NULL,
@@ -87,6 +100,20 @@ CREATE TABLE IF NOT EXISTS person_profiles (
   given_name TEXT NOT NULL DEFAULT '',
   family_name TEXT NOT NULL DEFAULT '',
   nickname TEXT NOT NULL DEFAULT '',
+  full_name TEXT NOT NULL DEFAULT '',
+  middle_name TEXT NOT NULL DEFAULT '',
+  short_name TEXT NOT NULL DEFAULT '',
+  english_name TEXT NOT NULL DEFAULT '',
+  avatar_path TEXT NOT NULL DEFAULT '',
+  gender TEXT,
+  birth_date TEXT,
+  region TEXT NOT NULL DEFAULT '',
+  country TEXT NOT NULL DEFAULT '',
+  address TEXT NOT NULL DEFAULT '',
+  email TEXT NOT NULL DEFAULT '',
+  website TEXT NOT NULL DEFAULT '',
+  first_met_at TEXT,
+  source TEXT NOT NULL DEFAULT '',
   organization_name TEXT NOT NULL DEFAULT '',
   job_title TEXT NOT NULL DEFAULT '',
   city TEXT NOT NULL DEFAULT '',
@@ -101,6 +128,27 @@ CREATE TABLE IF NOT EXISTS person_profiles (
 )
 ''';
 
+  /// Sprint 1 columns added to `person_profiles` on already-shipped v0.3.1
+  /// databases. Every addition is a constant-default `ALTER TABLE ADD COLUMN`
+  /// guarded by `PRAGMA table_info`, so existing rows keep their values and
+  /// no table is ever recreated.
+  static const personProfileSprint1Columns = <String, String>{
+    'full_name': "TEXT NOT NULL DEFAULT ''",
+    'middle_name': "TEXT NOT NULL DEFAULT ''",
+    'short_name': "TEXT NOT NULL DEFAULT ''",
+    'english_name': "TEXT NOT NULL DEFAULT ''",
+    'avatar_path': "TEXT NOT NULL DEFAULT ''",
+    'gender': 'TEXT',
+    'birth_date': 'TEXT',
+    'region': "TEXT NOT NULL DEFAULT ''",
+    'country': "TEXT NOT NULL DEFAULT ''",
+    'address': "TEXT NOT NULL DEFAULT ''",
+    'email': "TEXT NOT NULL DEFAULT ''",
+    'website': "TEXT NOT NULL DEFAULT ''",
+    'first_met_at': 'TEXT',
+    'source': "TEXT NOT NULL DEFAULT ''",
+  };
+
   static const createEntityPhonesSql = '''
 CREATE TABLE IF NOT EXISTS entity_phones (
   id TEXT PRIMARY KEY,
@@ -108,9 +156,18 @@ CREATE TABLE IF NOT EXISTS entity_phones (
   label TEXT NOT NULL DEFAULT 'mobile',
   raw_number TEXT NOT NULL,
   normalized_e164 TEXT NOT NULL,
+  country_code TEXT NOT NULL DEFAULT '',
+  phone_type TEXT NOT NULL DEFAULT 'unknown' CHECK (phone_type IN ('personal', 'work', 'home', 'whatsapp', 'secondary', 'emergency', 'fax', 'unknown')),
+  carrier TEXT NOT NULL DEFAULT '',
   is_primary INTEGER NOT NULL DEFAULT 0 CHECK (is_primary IN (0, 1)),
+  is_preferred INTEGER NOT NULL DEFAULT 0 CHECK (is_preferred IN (0, 1)),
   is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive', 'archived')),
   position INTEGER NOT NULL DEFAULT 0,
+  added_at TEXT,
+  last_verified_at TEXT,
+  notes TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT '',
   created_at_utc TEXT NOT NULL,
   updated_at_utc TEXT NOT NULL,
   deleted_at_utc TEXT,
@@ -121,6 +178,24 @@ CREATE TABLE IF NOT EXISTS entity_phones (
   FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE
 )
 ''';
+
+  /// Sprint 1 rich phone metadata added to the existing `entity_phones` child
+  /// table on shipped v0.3.1 databases via guarded `ALTER TABLE ADD COLUMN`.
+  /// `raw_number` and the canonical E.164 key (`normalized_e164`) already
+  /// existed, so only the missing columns are introduced here.
+  static const entityPhoneSprint1Columns = <String, String>{
+    'country_code': "TEXT NOT NULL DEFAULT ''",
+    'phone_type':
+        "TEXT NOT NULL DEFAULT 'unknown' CHECK (phone_type IN ('personal', 'work', 'home', 'whatsapp', 'secondary', 'emergency', 'fax', 'unknown'))",
+    'carrier': "TEXT NOT NULL DEFAULT ''",
+    'is_preferred': 'INTEGER NOT NULL DEFAULT 0 CHECK (is_preferred IN (0, 1))',
+    'status':
+        "TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive', 'archived'))",
+    'added_at': 'TEXT',
+    'last_verified_at': 'TEXT',
+    'notes': "TEXT NOT NULL DEFAULT ''",
+    'source': "TEXT NOT NULL DEFAULT ''",
+  };
 
   static const createPhoneOwnershipHistorySql = '''
 CREATE TABLE IF NOT EXISTS phone_ownership_history (
@@ -137,6 +212,80 @@ CREATE TABLE IF NOT EXISTS phone_ownership_history (
   sync_status TEXT NOT NULL DEFAULT 'local' CHECK (sync_status IN ('local', 'pending', 'synced', 'conflict', 'failed')),
   FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE
 )
+''';
+
+  /// Sprint 1 — previous and alternative names for a contact.
+  ///
+  /// Deliberately has no foreign key to `entities`: the import rollback path
+  /// deletes and re-inserts entity rows in place, and profile data that an
+  /// import never modified must survive that restore untouched.
+  static const createContactAliasesSql = '''
+CREATE TABLE IF NOT EXISTS contact_aliases (
+  id TEXT PRIMARY KEY,
+  entity_id TEXT NOT NULL,
+  alias_type TEXT NOT NULL CHECK (alias_type IN ('previous', 'alternative')),
+  alias_value TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT ''
+)
+''';
+
+  static const createContactAliasesIndexSql = '''
+CREATE INDEX IF NOT EXISTS idx_contact_aliases_entity
+ON contact_aliases(entity_id, recorded_at DESC)
+''';
+
+  /// Sprint 1 — historical ownership of a phone number across contacts.
+  ///
+  /// Keyed by the normalized number so a multi-year chain
+  /// (2020 → 2023 → 2024) is preserved per number instead of being
+  /// overwritten. No foreign keys: the history must outlive any entity.
+  static const createPhoneIdentityHistorySql = '''
+CREATE TABLE IF NOT EXISTS phone_identity_history (
+  id TEXT PRIMARY KEY,
+  normalized_number TEXT NOT NULL,
+  previous_entity_id TEXT,
+  previous_owner_name TEXT NOT NULL DEFAULT '',
+  current_entity_id TEXT,
+  current_owner_name TEXT NOT NULL DEFAULT '',
+  changed_at TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'app',
+  notes TEXT NOT NULL DEFAULT ''
+)
+''';
+
+  static const createPhoneIdentityHistoryPhoneIndexSql = '''
+CREATE INDEX IF NOT EXISTS idx_phone_identity_history_number
+ON phone_identity_history(normalized_number, changed_at DESC)
+''';
+
+  static const createPhoneIdentityHistoryEntityIndexSql = '''
+CREATE INDEX IF NOT EXISTS idx_phone_identity_history_entity
+ON phone_identity_history(current_entity_id, changed_at DESC)
+''';
+
+  /// Sprint 1 — immutable audit trail for trust level transitions.
+  ///
+  /// No foreign key so an import rollback that rebuilds the parent entity row
+  /// cannot cascade the audit history away; append-only triggers keep rows
+  /// immutable with the same rollback escape hatch used by `timeline_events`.
+  static const createContactTrustHistorySql = '''
+CREATE TABLE IF NOT EXISTS contact_trust_history (
+  id TEXT PRIMARY KEY,
+  entity_id TEXT NOT NULL,
+  old_level TEXT,
+  new_level TEXT NOT NULL,
+  changed_at TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  changed_by TEXT NOT NULL DEFAULT 'user'
+)
+''';
+
+  static const createContactTrustHistoryEntityIndexSql = '''
+CREATE INDEX IF NOT EXISTS idx_contact_trust_history_entity
+ON contact_trust_history(entity_id, changed_at DESC)
 ''';
 
   static const createTagsSql = '''
@@ -426,6 +575,42 @@ BEGIN
 END
 ''';
 
+  static const createPhoneIdentityHistoryAppendOnlyTriggerSql = '''
+CREATE TRIGGER IF NOT EXISTS prevent_phone_identity_history_mutation
+BEFORE UPDATE ON phone_identity_history
+WHEN COALESCE((SELECT value FROM app_settings WHERE key = 'allow_append_only_rollback'), '0') <> '1'
+BEGIN
+  SELECT RAISE(ABORT, 'phone_identity_history is append-only');
+END
+''';
+
+  static const createPhoneIdentityHistoryAppendOnlyDeleteTriggerSql = '''
+CREATE TRIGGER IF NOT EXISTS prevent_phone_identity_history_delete
+BEFORE DELETE ON phone_identity_history
+WHEN COALESCE((SELECT value FROM app_settings WHERE key = 'allow_append_only_rollback'), '0') <> '1'
+BEGIN
+  SELECT RAISE(ABORT, 'phone_identity_history is append-only');
+END
+''';
+
+  static const createContactTrustHistoryAppendOnlyTriggerSql = '''
+CREATE TRIGGER IF NOT EXISTS prevent_contact_trust_history_mutation
+BEFORE UPDATE ON contact_trust_history
+WHEN COALESCE((SELECT value FROM app_settings WHERE key = 'allow_append_only_rollback'), '0') <> '1'
+BEGIN
+  SELECT RAISE(ABORT, 'contact_trust_history is append-only');
+END
+''';
+
+  static const createContactTrustHistoryAppendOnlyDeleteTriggerSql = '''
+CREATE TRIGGER IF NOT EXISTS prevent_contact_trust_history_delete
+BEFORE DELETE ON contact_trust_history
+WHEN COALESCE((SELECT value FROM app_settings WHERE key = 'allow_append_only_rollback'), '0') <> '1'
+BEGIN
+  SELECT RAISE(ABORT, 'contact_trust_history is append-only');
+END
+''';
+
   const DatabaseSchema._();
 
   static Future<void> create(Database database, int version) async {
@@ -433,6 +618,7 @@ END
     await createHybridSchema(database);
     await createImportSchema(database);
     await createWorkflowSchema(database);
+    await ensureContactIntelligenceSchema(database);
   }
 
   static Future<void> createLegacyV1(Database database) async {
@@ -548,6 +734,160 @@ END
     await createWorkflowSchema(database);
   }
 
+  /// Sprint 1 contact-intelligence schema (rich profile, multi-phone
+  /// metadata, phone identity history, trust audit).
+  ///
+  /// Every step is idempotent and guarded: the three new tables use
+  /// `CREATE TABLE IF NOT EXISTS`, the new `person_profiles` / `entity_phones`
+  /// columns are added only after a `PRAGMA table_info` check, and no
+  /// existing table is ever dropped or recreated. The caller runs this inside
+  /// its transaction so the `trust_level` CHECK rewrite, the schema reload,
+  /// and the legacy value remap commit or roll back together — a shipped
+  /// v0.3.1 database with thousands of records upgrades in place without
+  /// losing a single row.
+  static Future<void> ensureContactIntelligenceSchema(dynamic database) async {
+    await _widenEntitiesTrustCheck(database);
+    await _remapLegacyTrustLevels(database);
+    for (final sql in <String>[
+      createContactAliasesSql,
+      createContactAliasesIndexSql,
+      createPhoneIdentityHistorySql,
+      createPhoneIdentityHistoryPhoneIndexSql,
+      createPhoneIdentityHistoryEntityIndexSql,
+      createPhoneIdentityHistoryAppendOnlyTriggerSql,
+      createPhoneIdentityHistoryAppendOnlyDeleteTriggerSql,
+      createContactTrustHistorySql,
+      createContactTrustHistoryEntityIndexSql,
+      createContactTrustHistoryAppendOnlyTriggerSql,
+      createContactTrustHistoryAppendOnlyDeleteTriggerSql,
+    ]) {
+      await database.execute(sql);
+    }
+    await _ensureSprint1Columns(
+      database,
+      'person_profiles',
+      personProfileSprint1Columns,
+    );
+    await _ensureSprint1Columns(
+      database,
+      'entity_phones',
+      entityPhoneSprint1Columns,
+    );
+    await _backfillSprint1PhoneMetadata(database);
+  }
+
+  /// Rewrites only the `trust_level` CHECK clause inside `sqlite_master`.
+  ///
+  /// SQLite cannot `ALTER` a CHECK constraint, and dropping/recreating
+  /// `entities` would destroy shipped rows, so the schema row is updated in
+  /// place with `writable_schema`. `writable_schema = RESET` immediately
+  /// reloads the schema on the active connection and `integrity_check` runs
+  /// inside the same transaction before any remapped value is written; a
+  /// failure rolls the whole transaction back, leaving the database exactly
+  /// as it was.
+  static Future<void> _widenEntitiesTrustCheck(dynamic database) async {
+    final rows = (await database.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'entities'",
+    ) as List)
+        .cast<Map<String, Object?>>();
+    if (rows.isEmpty) {
+      return;
+    }
+    final currentSql = rows.first['sql'] as String? ?? '';
+    if (!currentSql.contains(legacyEntitiesTrustClause)) {
+      return;
+    }
+    final updatedSql = currentSql.replaceFirst(
+      legacyEntitiesTrustClause,
+      sprint1EntitiesTrustClause,
+    );
+    await database.execute('PRAGMA writable_schema = ON');
+    await database.rawUpdate(
+      "UPDATE sqlite_master SET sql = ? WHERE type = 'table' AND name = 'entities'",
+      <Object?>[updatedSql],
+    );
+    await database.execute('PRAGMA writable_schema = RESET');
+    // `PRAGMA integrity_check` re-validates every row against the rewritten
+    // CHECK, so the shipped legacy values must be remapped onto the new
+    // scale before the verification runs — in the same transaction, so a
+    // failed check still rolls the schema rewrite back untouched.
+    await _remapLegacyTrustLevels(database);
+    final integrity = (await database.rawQuery('PRAGMA integrity_check') as List)
+        .cast<Map<String, Object?>>();
+    if (integrity.isEmpty || integrity.first.values.first != 'ok') {
+      throw StateError(
+        'The trust_level CHECK rewrite did not pass PRAGMA integrity_check.',
+      );
+    }
+  }
+
+  /// Maps shipped six-state values onto the Sprint 1 eight-state scale
+  /// (`normal` → `unknown`, `needs_review` → `needs_follow_up`,
+  /// `fraud` → `potential_fraud`) without touching rows that already use the
+  /// new scale. Idempotent: after the first run no legacy value remains.
+  static Future<void> _remapLegacyTrustLevels(dynamic database) async {
+    await database.execute(
+      "UPDATE entities SET trust_level = 'unknown' WHERE trust_level = 'normal'",
+    );
+    await database.execute(
+      "UPDATE entities SET trust_level = 'needs_follow_up' WHERE trust_level = 'needs_review'",
+    );
+    await database.execute(
+      "UPDATE entities SET trust_level = 'potential_fraud' WHERE trust_level = 'fraud'",
+    );
+  }
+
+  static Future<void> _ensureSprint1Columns(
+    dynamic database,
+    String table,
+    Map<String, String> columns,
+  ) async {
+    final existing = (await database.rawQuery('PRAGMA table_info($table)') as List)
+        .cast<Map<String, Object?>>();
+    final names = existing
+        .map((column) => column['name'] as String? ?? '')
+        .toSet();
+    for (final entry in columns.entries) {
+      if (!names.contains(entry.key)) {
+        await database.execute(
+          'ALTER TABLE $table ADD COLUMN ${entry.key} ${entry.value}',
+        );
+      }
+    }
+  }
+
+  static Future<void> _backfillSprint1PhoneMetadata(dynamic database) async {
+    // Derive the typed classification from the legacy label exactly once,
+    // before added_at is populated, so a user-chosen `unknown` is never
+    // overwritten on a later open.
+    await database.execute('''
+UPDATE entity_phones
+SET phone_type = CASE label
+  WHEN 'mobile' THEN 'personal'
+  WHEN 'work' THEN 'work'
+  WHEN 'home' THEN 'home'
+  WHEN 'whatsapp' THEN 'whatsapp'
+  WHEN 'secondary' THEN 'secondary'
+  WHEN 'emergency' THEN 'emergency'
+  WHEN 'fax' THEN 'fax'
+  ELSE 'unknown'
+END
+WHERE phone_type = 'unknown' AND added_at IS NULL
+''');
+    await database.execute(
+      "UPDATE entity_phones SET added_at = created_at_utc WHERE added_at IS NULL",
+    );
+    // Rows disabled by the pre-Sprint-1 flows (is_active = 0) become
+    // `inactive`; rows archived later keep their status because this only
+    // touches rows still carrying the default `active` value.
+    await database.execute(
+      "UPDATE entity_phones SET status = 'inactive' WHERE is_active = 0 AND status = 'active'",
+    );
+    await database.execute(
+      'UPDATE entity_phones SET is_preferred = 1 WHERE is_primary = 1 AND is_preferred = 0',
+    );
+  }
+
   /// Called by sqflite's onUpgrade callback. sqflite invokes this callback
   /// inside its own upgrade transaction, so this method must not open a nested
   /// transaction.
@@ -579,6 +919,7 @@ END
       await _ensureDuplicateCandidateSchema(database);
     }
     await createWorkflowSchema(database);
+    await ensureContactIntelligenceSchema(database);
   }
 
   /// Public transaction-wrapped entry point used by migration tests and tools.
@@ -722,7 +1063,7 @@ ON entities_search_index(search_text)
           'search_normalized': ArabicTextNormalizer.normalize(
             '$displayName ${row['given_name'] ?? ''} ${row['family_name'] ?? ''} $organization $category $notes',
           ),
-          'trust_level': 'normal',
+          'trust_level': 'unknown',
           'is_archived': 0,
           'notes': notes,
           'created_at_utc': created,
