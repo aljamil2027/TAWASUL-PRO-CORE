@@ -7,6 +7,8 @@ import '../features/contacts/domain/contact.dart';
 import '../features/import/data/import_repository.dart';
 import '../features/import/domain/import_models.dart';
 import '../features/triage/data/number_triage_repository.dart';
+import '../features/triage/data/phone_sorting_repository.dart';
+import '../features/triage/domain/phone_sorting_models.dart';
 import '../features/triage/domain/triage_models.dart';
 import 'identity/identity_models.dart';
 import 'settings/app_settings_repository.dart';
@@ -62,6 +64,23 @@ final triageItemsProvider = FutureProvider.autoDispose
     .family<List<NumberTriageItem>, TriageIssueFilter>((ref, filter) async {
   final repository = await ref.watch(numberTriageRepositoryProvider.future);
   return repository.list(filter);
+});
+
+final phoneSortingRepositoryProvider = FutureProvider<PhoneSortingRepository>((ref) async {
+  final database = await ref.watch(encryptedDatabaseProvider.future);
+  final countryCode = await ref.watch(defaultCountryCodeProvider.future);
+  return PhoneSortingRepository(database.database, defaultCountryCode: countryCode);
+});
+
+final phoneSortingRowsProvider = FutureProvider.autoDispose
+    .family((ref, PhoneSortingFilter filter) async {
+  final repository = await ref.watch(phoneSortingRepositoryProvider.future);
+  return repository.list(filter: filter);
+});
+
+final phoneSortingCountsProvider = FutureProvider.autoDispose((ref) async {
+  final repository = await ref.watch(phoneSortingRepositoryProvider.future);
+  return repository.counts();
 });
 
 final classificationRepositoryProvider = FutureProvider<ClassificationRepository>((ref) async {

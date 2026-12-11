@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/app_providers.dart';
 import '../../../core/ui/ltr_text.dart';
 import '../domain/triage_models.dart';
+import 'phone_sorting_center_page.dart';
 
 /// مركز فرز الأرقام — review, normalize, promote, or bulk-delete numbers
 /// flagged during VCF, CSV, XLSX, and device-contact imports.
@@ -122,7 +123,18 @@ class _NumberTriagePageState extends ConsumerState<NumberTriagePage> {
   Widget build(BuildContext context) {
     final items = ref.watch(triageItemsProvider(_filter));
     return Scaffold(
-      appBar: AppBar(title: const Text('مركز فرز الأرقام')),
+      appBar: AppBar(
+        title: const Text('مركز فرز الأرقام'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: 'فرز أرقام جهات الاتصال المحفوظة',
+            icon: const Icon(Icons.manage_search),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const PhoneSortingCenterPage()),
+            ),
+          ),
+        ],
+      ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -245,7 +257,11 @@ class _TriageCard extends StatelessWidget {
           children: <Widget>[
             Row(
               children: <Widget>[
-                Checkbox(value: selected, onChanged: busy ? null : onSelected),
+                Checkbox(
+                  key: ValueKey<String>('triage-select-${item.id}'),
+                  value: selected,
+                  onChanged: busy ? null : onSelected,
+                ),
                 Expanded(
                   child: Text(
                     item.displayName.isEmpty ? 'بدون اسم' : item.displayName,
@@ -287,6 +303,7 @@ class _TriageCard extends StatelessWidget {
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: OutlinedButton.icon(
+                key: ValueKey<String>('triage-promote-${item.id}'),
                 onPressed: busy ? null : onPromote,
                 icon: const Icon(Icons.person_add_alt_1_outlined),
                 label: const Text('ترقية'),
