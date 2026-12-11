@@ -645,7 +645,7 @@ WHERE e.id IN ($placeholders)
     batch.delete('entities', where: 'id IN ($placeholders)', whereArgs: <Object?>[entityId]);
 
     final tables = <String, Object?>{};
-    (tablesRaw as Map).forEach((key, value) {
+    tablesRaw.forEach((key, value) {
       tables[key.toString()] = value;
     });
     for (final table in <String>[
