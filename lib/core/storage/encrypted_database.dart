@@ -6,6 +6,7 @@ import 'package:sqflite_sqlcipher/sqflite.dart' as sqlcipher;
 
 import '../security/key_manager.dart';
 import 'database_schema.dart';
+import 'encrypted_backup.dart';
 
 /// Offline-first SQLCipher store used by the app and Android proof.
 class EncryptedDatabase {
@@ -59,8 +60,46 @@ class EncryptedDatabase {
     _databasePath = filePath;
     await DatabaseSchema.ensureImportSchema(database);
     await DatabaseSchema.ensureWorkflowSchema(database);
+    // Sprint 1 upgrade: run inside one transaction so the trust CHECK
+    // rewrite, the schema reload, and the legacy value remap commit together
+    // on every open (fresh, migrated, or shipped v0.3.1 databases).
+    await database.transaction<void>((transaction) async {
+      await DatabaseSchema.ensureContactIntelligenceSchema(transaction);
+    });
     _fts5Supported = await DatabaseSchema.ensureSearchSchema(database);
     return filePath;
+  }
+
+  /// Builds the backup helper bound to this database's stored key.
+  Future<EncryptedBackupService> backupService() async {
+    final key = await _keyStore.loadOrCreate(databasePath: databasePath);
+    return EncryptedBackupService(sourcePath: databasePath, passphrase: key);
+  }
+
+  /// Verifies SQLCipher + SQLite integrity of the live database.
+  Future<BackupIntegrityReport> verifyIntegrity() async {
+    final service = await backupService();
+    return service.verifyIntegrity(database);
+  }
+
+  /// Creates a verified encrypted snapshot of this database.
+  Future<BackupSnapshot> createBackupSnapshot({
+    required String destinationPath,
+  }) async {
+    final service = await backupService();
+    return service.createSnapshot(
+      destinationPath: destinationPath,
+      liveDatabase: database,
+    );
+  }
+
+  /// Default timestamped snapshot path next to the live database file.
+  String defaultBackupPath() {
+    final now = DateTime.now().toUtc();
+    final stamp =
+        '${now.year.toString().padLeft(4, '0')}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}-'
+        '${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}${now.second.toString().padLeft(2, '0')}';
+    return path.join(path.dirname(databasePath), 'tawasul_pro_backup_$stamp.sqlite');
   }
 
   Future<void> writeProbe({String value = 'sprint-0-ok'}) async {

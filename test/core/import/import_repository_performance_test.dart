@@ -27,7 +27,7 @@ void main() {
         'entity_type': 'person',
         'display_name': 'سجل أساسي',
         'search_normalized': 'سجل اساسي',
-        'trust_level': 'normal',
+        'trust_level': 'unknown',
         'is_archived': 0,
         'notes': 'يبقى بعد rollback',
         'created_at_utc': now,

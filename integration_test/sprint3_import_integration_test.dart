@@ -47,7 +47,7 @@ void main() {
           'entity_type': 'person',
           'display_name': 'أحمد قبل الاستيراد',
           'search_normalized': 'احمد قبل الاستيراد',
-          'trust_level': 'normal',
+          'trust_level': 'unknown',
           'is_archived': 0,
           'notes': 'بيانات v2 لا يجوز فقدانها',
           'created_at_utc': now,

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:sqflite_sqlcipher/sqflite.dart';
 
+import '../../../core/identity/identity_models.dart';
 import '../../../core/identity/uuid_value.dart';
 import '../../../core/text/arabic_text_normalizer.dart';
 import '../../triage/domain/triage_models.dart';
@@ -801,6 +802,12 @@ WHERE e.id IN ($placeholders)
         rawRow.forEach((key, value) {
           row[key.toString()] = value;
         });
+        if (table == 'entities') {
+          // Snapshots captured before the Sprint 1 upgrade carry legacy trust
+          // values; remap them so a rollback restore can never violate the
+          // widened eight-state CHECK constraint.
+          row['trust_level'] = migrateLegacyTrustLevelValue(row['trust_level']);
+        }
         batch.insert(
           table,
           row,
@@ -871,7 +878,7 @@ WHERE e.id IN ($placeholders)
       'entity_type': 'person',
       'display_name': displayName,
       'search_normalized': normalizedName,
-      'trust_level': 'normal',
+      'trust_level': 'unknown',
       'is_archived': 0,
       'notes': row.notes.trim(),
       'created_at_utc': now,

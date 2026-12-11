@@ -127,3 +127,26 @@ final ownershipHistoryProvider = FutureProvider.autoDispose.family((ref, String 
   final repository = await ref.watch(contactsRepositoryProvider.future);
   return repository.ownershipHistoryFor(entityId);
 });
+
+/// Fresh copy of one contact so profile screens never render a stale trust
+/// level or phone status after an edit. Falls back to `null` on error; the
+/// detail page keeps its route argument as the fallback value.
+final contactDetailProvider = FutureProvider.autoDispose.family<Contact?, String>(
+  (ref, entityId) async {
+    final repository = await ref.watch(contactsRepositoryProvider.future);
+    return repository.findById(entityId);
+  },
+);
+
+final trustHistoryProvider = FutureProvider.autoDispose.family<List<TrustHistoryRecord>, String>(
+  (ref, entityId) async {
+    final repository = await ref.watch(contactsRepositoryProvider.future);
+    return repository.trustHistoryFor(entityId);
+  },
+);
+
+final phoneIdentityHistoryProvider = FutureProvider.autoDispose
+    .family<List<PhoneIdentityHistoryRecord>, String>((ref, entityId) async {
+  final repository = await ref.watch(contactsRepositoryProvider.future);
+  return repository.phoneIdentityHistoryFor(entityId);
+});

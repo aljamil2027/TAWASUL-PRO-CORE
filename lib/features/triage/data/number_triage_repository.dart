@@ -114,7 +114,7 @@ class SqlcipherNumberTriageRepository implements NumberTriageRepository {
           '$displayName ${sourceRow.givenName} ${sourceRow.familyName} '
           '${sourceRow.organization} ${sourceRow.notes}',
         ),
-        'trust_level': 'normal',
+        'trust_level': 'unknown',
         'is_archived': 0,
         'notes': sourceRow.notes.trim(),
         'created_at_utc': now,

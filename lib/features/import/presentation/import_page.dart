@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/app_providers.dart';
+import '../../../core/ui/ltr_text.dart';
 import '../../classification/presentation/classification_workshop_page.dart';
 import '../../triage/presentation/number_triage_page.dart';
 import '../data/app_settings_launcher.dart';
@@ -532,7 +533,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
               sliver: SliverList(
                 delegate: SliverChildListDelegate(<Widget>[
                   const SizedBox(height: 8),
-                  _ImportHistorySection(onRollback: _rollback, busy: _busy),
+                  ImportHistorySection(onRollback: _rollback, busy: _busy),
                 ]),
               ),
             ),
@@ -1051,11 +1052,17 @@ class _BreakdownChips extends StatelessWidget {
   }
 }
 
-class _ImportHistorySection extends ConsumerWidget {
+/// Import history list. Public so widget tests can assert that imported
+/// filenames render with an explicit LTR direction in the RTL app.
+class ImportHistorySection extends ConsumerWidget {
   final Future<void> Function(ImportJobRecord job) onRollback;
   final bool busy;
 
-  const _ImportHistorySection({required this.onRollback, required this.busy});
+  const ImportHistorySection({
+    required this.onRollback,
+    required this.busy,
+    super.key,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1078,7 +1085,9 @@ class _ImportHistorySection extends ConsumerWidget {
                     (job) => Card(
                       child: ListTile(
                         leading: const Icon(Icons.history),
-                        title: Text(job.sourceLabel),
+                        // Filenames such as `جهات الاتصال.vcf` must not invert
+                        // their extension in the RTL history list.
+                        title: LtrText(job.sourceLabel),
                         subtitle: Text('${job.status.wireValue} • ${job.totalRows} صف • جديد ${job.insertedCount} • دمج ${job.mergedCount} • تخطي ${job.skippedCount}'),
                         trailing: job.status == ImportJobStatus.committed
                             ? TextButton(

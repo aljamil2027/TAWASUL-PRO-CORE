@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/app_providers.dart';
+import '../../../core/ui/ltr_text.dart';
 import '../domain/classification_models.dart';
 
 /// ورشة التصنيف — fast bulk categorization with local filters and atomic
@@ -164,7 +165,7 @@ class _ClassificationWorkshopPageState
                           .map(
                             (job) => DropdownMenuItem<String>(
                               value: job.id,
-                              child: Text(job.sourceLabel),
+                              child: LtrText(job.sourceLabel),
                             ),
                           )
                           .toList(growable: false),

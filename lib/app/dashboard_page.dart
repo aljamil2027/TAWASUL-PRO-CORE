@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app_providers.dart';
 import '../core/ui/app_copy.dart';
+import '../core/ui/ltr_text.dart';
 import '../features/contacts/domain/contact.dart';
 
 class DashboardPage extends ConsumerWidget {
@@ -335,11 +336,13 @@ class _RecentContacts extends StatelessWidget {
             ListTile(
               leading: _ContactAvatar(contact: contacts[index]),
               title: Text(contacts[index].displayName),
-              subtitle: Text(
-                contacts[index].organization.isEmpty
-                    ? (contacts[index].primaryPhone ?? tr(context, 'بيانات أساسية فقط', 'Basic details only'))
-                    : contacts[index].organization,
-              ),
+              subtitle: contacts[index].organization.isNotEmpty
+                  ? Text(contacts[index].organization)
+                  : contacts[index].primaryPhone != null
+                        // Phone-only rows render LTR so `+967…` stays intact
+                        // in the Arabic RTL dashboard.
+                        ? LtrText(contacts[index].primaryPhone!)
+                        : Text(tr(context, 'بيانات أساسية فقط', 'Basic details only')),
               onTap: () => onOpenContacts(contacts[index].displayName),
             ),
             if (index < contacts.length - 1) const Divider(height: 1),
