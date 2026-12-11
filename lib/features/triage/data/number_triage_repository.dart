@@ -15,6 +15,8 @@ abstract class NumberTriageRepository {
 
   Future<String> promote(String id, {String? editedRawNumber});
 
+  Future<void> linkToExisting(String id, String entityId, {String? editedRawNumber});
+
   Future<int> deleteMany(Iterable<String> ids);
 
   Future<int> pendingCount();
@@ -34,7 +36,10 @@ class SqlcipherNumberTriageRepository implements NumberTriageRepository {
 
   @override
   Future<List<NumberTriageItem>> list(TriageIssueFilter filter) async {
-    final where = <String>['status = ?'];
+    final where = <String>[
+      'status = ?',
+      '(entity_id IS NULL OR entity_id IN (SELECT id FROM entities WHERE merged_into_entity_id IS NULL))',
+    ];
     final args = <Object?>[TriageItemStatus.pending.wireValue];
     final issueType = filter.issueType;
     if (issueType != null) {
@@ -53,7 +58,8 @@ class SqlcipherNumberTriageRepository implements NumberTriageRepository {
   @override
   Future<int> pendingCount() async {
     final rows = await database.rawQuery(
-      'SELECT COUNT(*) AS count FROM number_triage_items WHERE status = ?',
+      'SELECT COUNT(*) AS count FROM number_triage_items WHERE status = ? AND '
+      '(entity_id IS NULL OR entity_id IN (SELECT id FROM entities WHERE merged_into_entity_id IS NULL))',
       <Object?>[TriageItemStatus.pending.wireValue],
     );
     return rows.single['count'] as int? ?? 0;
@@ -171,6 +177,108 @@ class SqlcipherNumberTriageRepository implements NumberTriageRepository {
       await SearchIndexSynchronizer.refresh(transaction, <String>[entityId]);
     });
     return entityId;
+  }
+
+  @override
+  Future<void> linkToExisting(
+    String id,
+    String entityId, {
+    String? editedRawNumber,
+  }) async {
+    final itemRows = await database.query(
+      'number_triage_items',
+      where: 'id = ? AND status = ?',
+      whereArgs: <Object?>[id, TriageItemStatus.pending.wireValue],
+      limit: 1,
+    );
+    if (itemRows.isEmpty) throw StateError('عنصر الفرز غير موجود أو تمت معالجته.');
+    final item = NumberTriageItem.fromRow(itemRows.single);
+    final rawNumber = (editedRawNumber ?? item.rawNumber).trim();
+    final phone = ImportParsers.phoneValue(rawNumber, defaultCountryCode: defaultCountryCode);
+    if (phone.isServiceCode || phone.isIncomplete || phone.normalizedE164.isEmpty) {
+      throw const FormatException('صحح الرقم أولاً؛ لا يمكن ربط كود خدمة أو رقم غير مكتمل بشخص.');
+    }
+    final now = DateTime.now().toUtc().toIso8601String();
+    await database.transaction<void>((transaction) async {
+      final targetRows = await transaction.query(
+        'entities',
+        columns: <String>['display_name', 'revision'],
+        where: 'id = ? AND merged_into_entity_id IS NULL AND is_archived = 0',
+        whereArgs: <Object?>[entityId],
+        limit: 1,
+      );
+      if (targetRows.isEmpty) throw StateError('الشخص المحدد غير موجود أو غير نشط.');
+      final duplicateRows = await transaction.query(
+        'entity_phones',
+        columns: <String>['id'],
+        where: 'entity_id = ? AND normalized_e164 = ? AND is_active = 1',
+        whereArgs: <Object?>[entityId, phone.normalizedE164],
+        limit: 1,
+      );
+      if (duplicateRows.isNotEmpty) throw StateError('الرقم مرتبط بهذا الشخص مسبقاً.');
+      final displayName = targetRows.single['display_name'] as String? ?? '';
+      final phoneId = UuidValue.v4();
+      await transaction.insert('entity_phones', <String, Object?>{
+        'id': phoneId,
+        'entity_id': entityId,
+        'label': 'mobile',
+        'raw_number': rawNumber,
+        'normalized_e164': phone.normalizedE164,
+        'phone_type': 'personal',
+        'is_primary': 0,
+        'is_active': 1,
+        'status': 'active',
+        'position': 0,
+        'created_at_utc': now,
+        'updated_at_utc': now,
+      });
+      await transaction.insert('phone_ownership_history', <String, Object?>{
+        'id': UuidValue.v4(),
+        'normalized_e164': phone.normalizedE164,
+        'entity_id': entityId,
+        'previous_display_name': '',
+        'new_display_name': displayName,
+        'change_type': 'ownership_transfer',
+        'changed_at_utc': now,
+        'occurred_at_utc': now,
+        'recorded_at_utc': now,
+        'reason': 'ربط رقم من قائمة الفرز بالشخص المحدد يدوياً.',
+      });
+      await transaction.insert('phone_identity_history', <String, Object?>{
+        'id': UuidValue.v4(),
+        'normalized_number': phone.normalizedE164,
+        'previous_entity_id': null,
+        'previous_owner_name': '',
+        'current_entity_id': entityId,
+        'current_owner_name': displayName,
+        'changed_at': now,
+        'reason': 'ربط رقم غير مرتبط بشخص بعد تأكيد المستخدم.',
+        'source': 'number_triage',
+      });
+      await transaction.update('entities', <String, Object?>{
+        'revision': (targetRows.single['revision'] as int? ?? 1) + 1,
+        'updated_at_utc': now,
+      }, where: 'id = ?', whereArgs: <Object?>[entityId]);
+      await transaction.update('number_triage_items', <String, Object?>{
+        'raw_number': rawNumber,
+        'normalized_e164': phone.normalizedE164,
+        'status': TriageItemStatus.promoted.wireValue,
+        'entity_id': entityId,
+        'resolved_at_utc': now,
+      }, where: 'id = ?', whereArgs: <Object?>[id]);
+      await transaction.insert('timeline_events', <String, Object?>{
+        'id': UuidValue.v4(),
+        'entity_id': entityId,
+        'event_type': 'triage_number_linked',
+        'title': 'ربط رقم بجهة اتصال',
+        'description': 'تم ربط رقم بعد تأكيد المستخدم.',
+        'occurred_at_utc': now,
+        'recorded_at_utc': now,
+        'source': 'number_triage',
+        'is_verified': 1,
+      });
+      await SearchIndexSynchronizer.refresh(transaction, <String>[entityId]);
+    });
   }
 
   @override

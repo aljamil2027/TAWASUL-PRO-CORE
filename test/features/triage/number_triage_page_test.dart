@@ -46,6 +46,17 @@ class _FakeTriageRepository implements NumberTriageRepository {
   }
 
   @override
+  Future<void> linkToExisting(String id, String entityId, {String? editedRawNumber}) async {
+    final index = _items.indexWhere((item) => item.id == id);
+    _items[index] = _items[index].copyWith(
+      status: TriageItemStatus.promoted,
+      rawNumber: editedRawNumber,
+      normalizedE164: '+967777123456',
+      entityId: entityId,
+    );
+  }
+
+  @override
   Future<int> deleteMany(Iterable<String> ids) async {
     final idSet = ids.toSet();
     for (var index = 0; index < _items.length; index++) {

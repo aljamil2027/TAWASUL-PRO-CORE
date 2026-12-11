@@ -140,6 +140,10 @@ jobs:
             details=${details//$'\n'/'%0A'}
             echo "::error file=test/widget_test.dart,line=1,title=flutter test diagnostics::${details}"
           fi
+          scale_line="$(grep -oE 'DUPLICATE_SCALE comparisons_5000=[0-9]+ comparisons_10000=[0-9]+ median_ms_5000=[0-9]+ median_ms_10000=[0-9]+' /tmp/flutter-test.log | tail -n 1 || true)"
+          if [[ -n "$scale_line" ]]; then
+            echo "::notice title=Duplicate scale benchmark::${scale_line}"
+          fi
           exit "$status"
 
       - name: Report host test failures
