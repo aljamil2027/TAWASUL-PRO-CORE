@@ -2,7 +2,7 @@
 
 ## Baseline
 
-The public baseline contains the Flutter shell, Arabic and English presentation, encrypted local storage, contact CRUD, phone normalization, import parsing, duplicate review, migration coverage, and Android proof scripts.
+The public baseline contains the Flutter shell, Arabic and English presentation, encrypted local storage, contact CRUD, phone normalization, import parsing, duplicate review, migration coverage, and Android proof scripts. Release 0.3.1 adds native device-contacts import, explicit skip/merge/overwrite duplicate strategies, the Number Triage Center, and the Classification Workshop.
 
 ## Next work
 

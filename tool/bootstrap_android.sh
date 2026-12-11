@@ -204,9 +204,10 @@ if manifest.exists():
             raise SystemExit(f'Missing required launcher manifest attribute: {required}')
 PY
 
-# Add the small settings bridge used when Android permanently denies
-# READ_CONTACTS. It is generated rather than committed because this repository
-# intentionally bootstraps the Android host on CI and on clean checkouts.
+# Add the native bridges used when Android permanently denies
+# READ_CONTACTS and for the fast direct ContactsContract import path. It is
+# generated rather than committed because this repository intentionally
+# bootstraps the Android host on CI and on clean checkouts.
 python3 - <<'PY'
 from pathlib import Path
 
@@ -219,39 +220,168 @@ if activities:
     )
     if package_line is None:
         raise SystemExit(f'Generated MainActivity has no package declaration: {path}')
-    path.write_text(
-        f'''{package_line}
+    main_activity = '''__PACKAGE_LINE__
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.ContactsContract
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity() {{
-    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
+class MainActivity : FlutterActivity() {
+    private var pendingPermissionResult: MethodChannel.Result? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.tawasulpro/system")
-            .setMethodCallHandler {{ call, result ->
-                if (call.method == "openAppSettings") {{
-                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {{
-                        data = Uri.parse("package:$packageName")
-                    }}
-                    try {{
-                        startActivity(intent)
-                        result.success(true)
-                    }} catch (_: Exception) {{
-                        result.success(false)
-                    }}
-                }} else {{
-                    result.notImplemented()
-                }}
-            }}
-    }}
-}}
-''',
-    )
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SYSTEM_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "openAppSettings" -> {
+                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.parse("package:" + packageName)
+                        }
+                        try {
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CONTACTS_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "permissionStatus" -> result.success(permissionStatus())
+                    "requestPermission" -> requestReadContactsPermission(result)
+                    "getContacts" -> {
+                        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+                            result.error("PERMISSION_DENIED", "READ_CONTACTS is not granted", null)
+                        } else {
+                            try {
+                                result.success(readDeviceContacts())
+                            } catch (error: Exception) {
+                                result.error("CONTACTS_QUERY_FAILED", error.message, null)
+                            }
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun requestReadContactsPermission(result: MethodChannel.Result) {
+        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+            result.success("granted")
+            return
+        }
+        if (pendingPermissionResult != null) {
+            result.error("PERMISSION_REQUEST_IN_PROGRESS", "A READ_CONTACTS request is already active", null)
+            return
+        }
+        pendingPermissionResult = result
+        requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), REQUEST_READ_CONTACTS)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_READ_CONTACTS) {
+            return
+        }
+        val pending = pendingPermissionResult
+        pendingPermissionResult = null
+        if (pending == null) {
+            return
+        }
+        val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+        pending.success(if (granted) "granted" else permissionStatus())
+    }
+
+    private fun permissionStatus(): String {
+        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+            return "granted"
+        }
+        return if (shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS)) {
+            "denied"
+        } else {
+            "permanently_denied"
+        }
+    }
+
+    private fun readDeviceContacts(): List<Map<String, Any?>> {
+        val projection = arrayOf(
+            ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+            ContactsContract.CommonDataKinds.Phone.NUMBER,
+            ContactsContract.CommonDataKinds.Phone.TYPE,
+        )
+        val byContact = LinkedHashMap<String, DeviceContact>()
+        contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            projection,
+            null,
+            null,
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC",
+        )?.use { cursor ->
+            val contactIdIndex = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
+            val displayNameIndex = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+            val numberIndex = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
+            val typeIndex = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.TYPE)
+            while (cursor.moveToNext()) {
+                val contactId = cursor.getString(contactIdIndex) ?: continue
+                val displayName = cursor.getString(displayNameIndex) ?: ""
+                val number = cursor.getString(numberIndex)?.trim().orEmpty()
+                if (number.isEmpty()) {
+                    continue
+                }
+                val type = cursor.getInt(typeIndex)
+                val contact = byContact.getOrPut(contactId) { DeviceContact(displayName) }
+                if (!contact.seenNumbers.add(number)) {
+                    continue
+                }
+                contact.phones.add(
+                    mapOf<String, Any?>(
+                        "number" to number,
+                        // CommonDataKinds.Phone.TYPE_WORK == 2. Avoid importing
+                        // additional AndroidX dependencies for a label lookup.
+                        "label" to if (type == 2) "work" else "mobile",
+                    ),
+                )
+            }
+        }
+        return byContact.values
+            .filter { it.phones.isNotEmpty() }
+            .map {
+                mapOf<String, Any?>(
+                    "displayName" to it.displayName,
+                    "phones" to it.phones,
+                )
+            }
+    }
+
+    private class DeviceContact(val displayName: String) {
+        val phones = mutableListOf<Map<String, Any?>>()
+        val seenNumbers = mutableSetOf<String>()
+    }
+
+    companion object {
+        private const val SYSTEM_CHANNEL = "com.tawasulpro/system"
+        private const val CONTACTS_CHANNEL = "com.tawasulpro/device_contacts"
+        private const val REQUEST_READ_CONTACTS = 4101
+    }
+}
+'''
+    path.write_text(main_activity.replace('__PACKAGE_LINE__', package_line))
 PY
 
 echo 'Android host bootstrapped with TAWASUL PRO adaptive identity.'

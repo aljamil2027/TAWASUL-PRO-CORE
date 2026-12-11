@@ -21,7 +21,7 @@ enum ImportClassification {
   serviceCode,
 }
 
-enum ImportDecision { review, createNew, merge, skip }
+enum ImportDecision { review, createNew, merge, skip, overwrite }
 
 extension ImportSourceTypeWire on ImportSourceType {
   String get wireValue => switch (this) {
@@ -123,6 +123,7 @@ extension ImportDecisionWire on ImportDecision {
         'createNew' => ImportDecision.createNew,
         'merge' => ImportDecision.merge,
         'skip' => ImportDecision.skip,
+        'overwrite' => ImportDecision.overwrite,
         _ => ImportDecision.review,
       };
 }
@@ -173,6 +174,7 @@ class ImportContactRow {
   final String organization;
   final String notes;
   final List<ImportPhoneValue> phones;
+  final List<String> tags;
 
   const ImportContactRow({
     required this.rowNumber,
@@ -182,6 +184,7 @@ class ImportContactRow {
     this.organization = '',
     this.notes = '',
     this.phones = const <ImportPhoneValue>[],
+    this.tags = const <String>[],
   });
 
   bool get hasUsablePhone => phones.any((phone) => phone.normalizedE164.isNotEmpty);
@@ -197,6 +200,7 @@ class ImportContactRow {
         'organization': organization,
         'notes': notes,
         'phones': phones.map((phone) => phone.toJson()).toList(growable: false),
+        'tags': tags,
       };
 
   factory ImportContactRow.fromJson(Map<String, Object?> json) {
@@ -214,6 +218,9 @@ class ImportContactRow {
       organization: json['organization'] as String? ?? '',
       notes: json['notes'] as String? ?? '',
       phones: rawPhones,
+      tags: (json['tags'] as List<Object?>? ?? const <Object?>[])
+          .whereType<String>()
+          .toList(growable: false),
     );
   }
 }
@@ -375,7 +382,28 @@ class ImportAnalysis {
   int get createCount => candidates.where((item) => item.decision == ImportDecision.createNew).length;
   int get mergeCount => candidates.where((item) => item.decision == ImportDecision.merge).length;
   int get skipCount => candidates.where((item) => item.decision == ImportDecision.skip).length;
+  int get overwriteCount => candidates.where((item) => item.decision == ImportDecision.overwrite).length;
+  int get duplicateCount => exactDuplicateCount + possibleDuplicateCount;
+  int get flaggedCount => incompletePhoneCount + noPhoneCount + serviceCodeCount;
   bool get hasUnresolvedReview => candidates.any((item) => item.decision == ImportDecision.review);
+
+  ImportBreakdown get breakdown {
+    final duplicateSkipped = candidates
+        .where(
+          (item) =>
+              item.decision == ImportDecision.skip &&
+              (item.classification == ImportClassification.exactPhone ||
+                  item.classification == ImportClassification.possibleDuplicate),
+        )
+        .length;
+    return ImportBreakdown(
+      newRecords: newCount,
+      duplicatesSkipped: duplicateSkipped,
+      duplicatesMerged: mergeCount,
+      duplicatesOverwritten: overwriteCount,
+      invalidFlagged: flaggedCount,
+    );
+  }
 
   ImportAnalysis withCandidate(ImportCandidate candidate) {
     return ImportAnalysis(
@@ -414,6 +442,9 @@ class ImportJobRecord {
   final int insertedCount;
   final int mergedCount;
   final int skippedCount;
+  final int overwrittenCount;
+  final int duplicateSkippedCount;
+  final int flaggedCount;
   final String createdAtUtc;
   final String? committedAtUtc;
   final String? rolledBackAtUtc;
@@ -428,6 +459,9 @@ class ImportJobRecord {
     required this.insertedCount,
     required this.mergedCount,
     required this.skippedCount,
+    this.overwrittenCount = 0,
+    this.duplicateSkippedCount = 0,
+    this.flaggedCount = 0,
     required this.createdAtUtc,
     required this.committedAtUtc,
     required this.rolledBackAtUtc,
@@ -444,11 +478,48 @@ class ImportJobRecord {
       insertedCount: row['inserted_count'] as int? ?? 0,
       mergedCount: row['merged_count'] as int? ?? 0,
       skippedCount: row['skipped_count'] as int? ?? 0,
+      overwrittenCount: row['overwritten_count'] as int? ?? 0,
+      duplicateSkippedCount: row['duplicate_skipped_count'] as int? ?? 0,
+      flaggedCount: row['flagged_count'] as int? ?? 0,
       createdAtUtc: row['created_at_utc'] as String? ?? '',
       committedAtUtc: row['committed_at_utc'] as String?,
       rolledBackAtUtc: row['rolled_back_at_utc'] as String?,
     );
   }
+
+  ImportBreakdown get breakdown => ImportBreakdown(
+        newRecords: insertedCount,
+        duplicatesSkipped: duplicateSkippedCount,
+        duplicatesMerged: mergedCount,
+        duplicatesOverwritten: overwrittenCount,
+        invalidFlagged: flaggedCount,
+      );
+}
+
+/// A pre/post import summary. [invalidFlagged] covers incomplete, missing,
+/// and service-code numbers; duplicate counters only describe exact or
+/// possible duplicate candidates.
+class ImportBreakdown {
+  final int newRecords;
+  final int duplicatesSkipped;
+  final int duplicatesMerged;
+  final int duplicatesOverwritten;
+  final int invalidFlagged;
+
+  const ImportBreakdown({
+    required this.newRecords,
+    required this.duplicatesSkipped,
+    required this.duplicatesMerged,
+    required this.duplicatesOverwritten,
+    required this.invalidFlagged,
+  });
+
+  int get total =>
+      newRecords +
+      duplicatesSkipped +
+      duplicatesMerged +
+      duplicatesOverwritten +
+      invalidFlagged;
 }
 
 class ImportProgress {
@@ -474,6 +545,7 @@ class DeviceContactInput {
   final String organization;
   final String notes;
   final List<ImportPhoneInput> phones;
+  final List<String> tags;
 
   const DeviceContactInput({
     required this.displayName,
@@ -482,6 +554,7 @@ class DeviceContactInput {
     this.organization = '',
     this.notes = '',
     this.phones = const <ImportPhoneInput>[],
+    this.tags = const <String>[],
   });
 }
 

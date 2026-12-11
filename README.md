@@ -6,7 +6,7 @@ This repository is the clean public baseline. Private source exports, investigat
 
 ## Repository layout
 
-- `lib/` — Flutter application code, domain models, encrypted storage, and feature modules.
+- `lib/` — Flutter application code, domain models, encrypted storage, and feature modules (contacts, import, triage, classification).
 - `test/` — host unit, parser, schema, security, and widget tests.
 - `integration_test/` — Android SQLCipher, migration, contact, and import proofs.
 - `assets/` — launcher and branding assets used by the Android bootstrap.

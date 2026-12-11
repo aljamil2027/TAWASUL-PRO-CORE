@@ -92,7 +92,11 @@ jobs:
       - name: Verify source contract
         run: |
           set -euo pipefail
-          grep -Fq 'version: 0.3.1+5' pubspec.yaml
+          grep -Fq 'version: 0.3.1+6' pubspec.yaml
+          grep -Fq 'com.tawasulpro/device_contacts' tool/bootstrap_android.sh
+          grep -Fq 'createNumberTriageItemsSql' lib/core/storage/database_schema.dart
+          grep -Fq 'class NumberTriagePage' lib/features/triage/presentation/number_triage_page.dart
+          grep -Fq 'class ClassificationWorkshopPage' lib/features/classification/presentation/classification_workshop_page.dart
           ! grep -R -Fq 'package:sqflite/' lib test integration_test
           grep -Fq 'createImportJobsSql' lib/core/storage/database_schema.dart
           grep -Fq 'createDuplicateCandidatesSql' lib/core/storage/database_schema.dart
@@ -137,6 +141,32 @@ jobs:
             echo "::error file=test/widget_test.dart,line=1,title=flutter test diagnostics::${details}"
           fi
           exit "$status"
+
+      - name: Report host test failures
+        if: failure()
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          log = Path('/tmp/flutter-test.log')
+          if not log.exists():
+              raise SystemExit(0)
+          lines = log.read_text(errors='replace').splitlines()
+          reported = 0
+          for index, line in enumerate(lines):
+              if '[E]' not in line:
+                  continue
+              block = lines[index:index + 14]
+              text = ''.join(
+                  part.replace('%', '%25').replace('\r', '%0D') + '%0A'
+                  for part in block
+              )
+              print(f'::error file=test/widget_test.dart,line=1,title=flutter test failure::{text}')
+              reported += 1
+              if reported >= 10:
+                  break
+          PY
 
       - name: Upload host test diagnostics
         if: always()

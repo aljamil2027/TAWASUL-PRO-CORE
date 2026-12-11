@@ -97,6 +97,7 @@ class ImportParsers {
           organization: values['ORG']?.firstOrNull?.value.trim() ?? '',
           notes: values['NOTE']?.map((item) => item.value.trim()).join('\n') ?? '',
           phones: phones,
+          tags: _vCardTags(values),
         ),
       );
     }
@@ -160,6 +161,7 @@ class ImportParsers {
           organization: valueAt(mapping.organization),
           notes: valueAt(mapping.notes),
           phones: phoneValues,
+          tags: _splitTags(valueAt(mapping.tags)),
         ),
       );
     }
@@ -274,6 +276,7 @@ class ImportParsers {
           organization: valueAt(mapping.organization),
           notes: valueAt(mapping.notes),
           phones: phones,
+          tags: _splitTags(valueAt(mapping.tags)),
         ),
       );
     }
@@ -448,6 +451,33 @@ class ImportParsers {
     return utf8.decode(bytes, allowMalformed: true);
   }
 
+  static List<String> _vCardTags(Map<String, List<_VcfProperty>> values) {
+    final tags = <String>[];
+    for (final property in values['CATEGORIES'] ?? const <_VcfProperty>[]) {
+      for (final part in property.value.split(',')) {
+        final tag = part.trim();
+        if (tag.isNotEmpty && !tags.contains(tag)) {
+          tags.add(tag);
+        }
+      }
+    }
+    return tags.toList(growable: false);
+  }
+
+  static List<String> _splitTags(String raw) {
+    if (raw.trim().isEmpty) {
+      return const <String>[];
+    }
+    final tags = <String>[];
+    for (final part in raw.split(RegExp(r'[,;|]'))) {
+      final tag = part.trim();
+      if (tag.isNotEmpty && !tags.contains(tag)) {
+        tags.add(tag);
+      }
+    }
+    return tags.toList(growable: false);
+  }
+
   static String _vCardPhoneLabel(Map<String, String> parameters) {
     final raw = parameters['TYPE'] ?? parameters['X-ABLABEL'] ?? 'mobile';
     final normalized = raw.split(',').first.toLowerCase();
@@ -502,6 +532,7 @@ class _CsvMapping {
   final int? familyName;
   final int? organization;
   final int? notes;
+  final int? tags;
   final List<_CsvPhoneColumn> phoneColumns;
 
   const _CsvMapping({
@@ -510,6 +541,7 @@ class _CsvMapping {
     required this.familyName,
     required this.organization,
     required this.notes,
+    required this.tags,
     required this.phoneColumns,
   });
 
@@ -551,6 +583,7 @@ class _CsvMapping {
       familyName: manualOr('familyName', <String>['family', 'familyname', 'lastname', 'last', 'اسم العائلة']),
       organization: manualOr('organization', <String>['organization', 'company', 'org', 'الجهة', 'الشركة']),
       notes: manualOr('notes', <String>['notes', 'note', 'ملاحظات', 'ملاحظة']),
+      tags: manualOr('tags', <String>['tags', 'tag', 'categories', 'category', 'تصنيف', 'التصنيف']),
       phoneColumns: phones,
     );
   }
@@ -608,6 +641,7 @@ class ImportEngine {
               familyName: contact.familyName,
               organization: contact.organization,
               notes: contact.notes,
+              tags: contact.tags,
               phones: contact.phones
                   .map(
                     (phone) => ImportParsers.phoneValue(
@@ -706,6 +740,7 @@ class ImportEngine {
               organization: row.organization,
               notes: row.notes,
               phones: row.phones,
+              tags: row.tags,
             );
       final candidateId = UuidValue.stable(
         'import-candidate-${sourceType.wireValue}-$rowNumber-${ArabicTextNormalizer.normalize(row.displayName)}',
