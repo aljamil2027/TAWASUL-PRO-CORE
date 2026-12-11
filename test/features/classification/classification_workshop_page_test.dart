@@ -66,7 +66,7 @@ void main() {
     ]);
     await tester.pumpWidget(
       ProviderScope(
-        overrides: <Override>[
+        overrides: [
           classificationRepositoryProvider.overrideWith((ref) async => repository),
           tagsProvider.overrideWith((ref) async => const <TagRecord>[]),
           importJobsProvider.overrideWith((ref) async => const <ImportJobRecord>[]),

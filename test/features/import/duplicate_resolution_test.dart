@@ -12,7 +12,7 @@ void main() {
     sqfliteFfiInit();
   });
 
-  Future<dynamic> openTestDatabase() {
+  Future<Database> openTestDatabase() {
     return databaseFactoryFfi.openDatabase(
       inMemoryDatabasePath,
       options: OpenDatabaseOptions(
@@ -24,7 +24,7 @@ void main() {
     );
   }
 
-  Future<String> seedExisting(dynamic database) {
+  Future<String> seedExisting(Database database) {
     final identity = IdentityRepository(database, defaultCountryCode: '+967');
     return identity.create(
       const EntityDraft(

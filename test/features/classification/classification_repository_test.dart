@@ -14,7 +14,7 @@ void main() {
     sqfliteFfiInit();
   });
 
-  Future<dynamic> openTestDatabase() {
+  Future<Database> openTestDatabase() {
     return databaseFactoryFfi.openDatabase(
       inMemoryDatabasePath,
       options: OpenDatabaseOptions(

@@ -186,13 +186,14 @@ ORDER BY e.display_name COLLATE NOCASE ASC
   }
 
   Future<String> _resolveTagId(dynamic executor, String name) async {
-    final rows = await executor.query(
+    final rows = (await executor.query(
       'tags',
       columns: <String>['id'],
       where: 'name = ?',
       whereArgs: <Object?>[name],
       limit: 1,
-    );
+    ) as List)
+        .cast<Map<String, Object?>>();
     if (rows.isNotEmpty) {
       return rows.single['id'] as String;
     }

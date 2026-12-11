@@ -98,7 +98,7 @@ void main() {
     ]);
     await tester.pumpWidget(
       ProviderScope(
-        overrides: <Override>[
+        overrides: [
           numberTriageRepositoryProvider.overrideWith((ref) async => repository),
         ],
         child: MaterialApp(
