@@ -95,6 +95,7 @@ void main() {
           ImportContactRow(
             rowNumber: 1,
             displayName: 'دفعة مستوردة',
+            tags: const <String>['العملاء'],
             phones: <ImportPhoneValue>[
               ImportPhoneValue(
                 rawNumber: '+967777555000',

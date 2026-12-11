@@ -142,6 +142,32 @@ jobs:
           fi
           exit "$status"
 
+      - name: Report host test failures
+        if: failure()
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          log = Path('/tmp/flutter-test.log')
+          if not log.exists():
+              raise SystemExit(0)
+          lines = log.read_text(errors='replace').splitlines()
+          reported = 0
+          for index, line in enumerate(lines):
+              if '[E]' not in line:
+                  continue
+              block = lines[index:index + 14]
+              text = ''.join(
+                  part.replace('%', '%25').replace('\r', '%0D') + '%0A'
+                  for part in block
+              )
+              print(f'::error file=test/widget_test.dart,line=1,title=flutter test failure::{text}')
+              reported += 1
+              if reported >= 10:
+                  break
+          PY
+
       - name: Upload host test diagnostics
         if: always()
         uses: actions/upload-artifact@v6
