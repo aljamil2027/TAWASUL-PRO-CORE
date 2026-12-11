@@ -223,6 +223,9 @@ CREATE TABLE IF NOT EXISTS import_jobs (
   inserted_count INTEGER NOT NULL DEFAULT 0 CHECK (inserted_count >= 0),
   merged_count INTEGER NOT NULL DEFAULT 0 CHECK (merged_count >= 0),
   skipped_count INTEGER NOT NULL DEFAULT 0 CHECK (skipped_count >= 0),
+  overwritten_count INTEGER NOT NULL DEFAULT 0,
+  duplicate_skipped_count INTEGER NOT NULL DEFAULT 0,
+  flagged_count INTEGER NOT NULL DEFAULT 0,
   created_at_utc TEXT NOT NULL,
   committed_at_utc TEXT,
   rolled_back_at_utc TEXT
@@ -288,6 +291,35 @@ ON duplicate_candidates(status, created_at_utc DESC)
   static const createDuplicateCandidatesJobIndexSql = '''
 CREATE INDEX IF NOT EXISTS idx_duplicate_candidates_job
 ON duplicate_candidates(job_id, status)
+''';
+
+  /// Persisted review queue for numbers flagged by VCF, CSV, XLSX, and
+  /// device-contact imports. The table is idempotently ensured on open, so a
+  /// v4 SQLCipher database receives it without rebuilding user data.
+  static const createNumberTriageItemsSql = '''
+CREATE TABLE IF NOT EXISTS number_triage_items (
+  id TEXT PRIMARY KEY,
+  job_id TEXT,
+  source_type TEXT NOT NULL,
+  source_label TEXT NOT NULL,
+  source_candidate_id TEXT NOT NULL,
+  display_name TEXT NOT NULL DEFAULT '',
+  raw_number TEXT NOT NULL DEFAULT '',
+  normalized_e164 TEXT NOT NULL DEFAULT '',
+  issue_type TEXT NOT NULL CHECK (issue_type IN ('incomplete_phone', 'no_phone', 'service_code', 'ambiguous_duplicate')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'promoted', 'deleted')),
+  entity_id TEXT,
+  source_row_json TEXT,
+  created_at_utc TEXT NOT NULL,
+  resolved_at_utc TEXT,
+  FOREIGN KEY (job_id) REFERENCES import_jobs(id) ON DELETE SET NULL,
+  FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE SET NULL
+)
+''';
+
+  static const createNumberTriageItemsIndexSql = '''
+CREATE INDEX IF NOT EXISTS idx_number_triage_items_queue
+ON number_triage_items(status, issue_type, created_at_utc DESC)
 ''';
 
   static const createAppSettingsSql = '''
@@ -400,6 +432,7 @@ END
     await database.execute(createSystemProbeSql);
     await createHybridSchema(database);
     await createImportSchema(database);
+    await createWorkflowSchema(database);
   }
 
   static Future<void> createLegacyV1(Database database) async {
@@ -481,6 +514,7 @@ END
     }
     await _ensureImportRollbackColumns(database);
     await _ensureDuplicateCandidateSchema(database);
+    await createWorkflowSchema(database);
   }
 
   /// Idempotent repair for databases that already have the Sprint 3 tables.
@@ -495,6 +529,23 @@ END
     }
     await _ensureImportRollbackColumns(database);
     await _ensureDuplicateCandidateSchema(database);
+    await ensureWorkflowSchema(database);
+  }
+
+  /// Creates the v0.3.1 workflow tables. Both statements are idempotent, so
+  /// this is safe on a fresh database, an upgraded v2 database, and an
+  /// already-opened v4 database.
+  static Future<void> createWorkflowSchema(dynamic database) async {
+    for (final sql in <String>[
+      createNumberTriageItemsSql,
+      createNumberTriageItemsIndexSql,
+    ]) {
+      await database.execute(sql);
+    }
+  }
+
+  static Future<void> ensureWorkflowSchema(dynamic database) async {
+    await createWorkflowSchema(database);
   }
 
   /// Called by sqflite's onUpgrade callback. sqflite invokes this callback
@@ -527,6 +578,7 @@ END
       await _ensureImportRollbackColumns(database);
       await _ensureDuplicateCandidateSchema(database);
     }
+    await createWorkflowSchema(database);
   }
 
   /// Public transaction-wrapped entry point used by migration tests and tools.
@@ -833,6 +885,17 @@ ON entities_search_index(search_text)
         await database.execute(
           "ALTER TABLE import_jobs ADD COLUMN rollback_state TEXT NOT NULL DEFAULT 'idle'",
         );
+      }
+      for (final column in <String>[
+        'overwritten_count',
+        'duplicate_skipped_count',
+        'flagged_count',
+      ]) {
+        if (!jobNames.contains(column)) {
+          await database.execute(
+            'ALTER TABLE import_jobs ADD COLUMN $column INTEGER NOT NULL DEFAULT 0',
+          );
+        }
       }
     }
     if (await _hasTable(database, 'import_job_items')) {

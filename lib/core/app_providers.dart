@@ -1,9 +1,13 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../features/classification/data/classification_repository.dart';
+import '../features/classification/domain/classification_models.dart';
 import '../features/contacts/data/contacts_repository.dart';
 import '../features/contacts/domain/contact.dart';
 import '../features/import/data/import_repository.dart';
 import '../features/import/domain/import_models.dart';
+import '../features/triage/data/number_triage_repository.dart';
+import '../features/triage/domain/triage_models.dart';
 import 'identity/identity_models.dart';
 import 'settings/app_settings_repository.dart';
 import 'storage/encrypted_database.dart';
@@ -43,6 +47,36 @@ final importRepositoryProvider = FutureProvider<ImportRepository>((ref) async {
     database.database,
     defaultCountryCode: defaultCountryCode,
   );
+});
+
+final numberTriageRepositoryProvider = FutureProvider<NumberTriageRepository>((ref) async {
+  final database = await ref.watch(encryptedDatabaseProvider.future);
+  final defaultCountryCode = await ref.watch(defaultCountryCodeProvider.future);
+  return SqlcipherNumberTriageRepository(
+    database.database,
+    defaultCountryCode: defaultCountryCode,
+  );
+});
+
+final triageItemsProvider = FutureProvider.autoDispose
+    .family<List<NumberTriageItem>, TriageIssueFilter>((ref, filter) async {
+  final repository = await ref.watch(numberTriageRepositoryProvider.future);
+  return repository.list(filter);
+});
+
+final classificationRepositoryProvider = FutureProvider<ClassificationRepository>((ref) async {
+  final database = await ref.watch(encryptedDatabaseProvider.future);
+  final defaultCountryCode = await ref.watch(defaultCountryCodeProvider.future);
+  return SqlcipherClassificationRepository(
+    database.database,
+    defaultCountryCode: defaultCountryCode,
+  );
+});
+
+final workshopContactsProvider = FutureProvider.autoDispose
+    .family<List<WorkshopContact>, WorkshopFilter>((ref, filter) async {
+  final repository = await ref.watch(classificationRepositoryProvider.future);
+  return repository.list(filter);
 });
 
 final importJobsProvider = FutureProvider.autoDispose<List<ImportJobRecord>>((ref) async {

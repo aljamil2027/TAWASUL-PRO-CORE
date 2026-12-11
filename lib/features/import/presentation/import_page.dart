@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/app_providers.dart';
+import '../../classification/presentation/classification_workshop_page.dart';
+import '../../triage/presentation/number_triage_page.dart';
 import '../data/app_settings_launcher.dart';
 import '../data/device_contacts_importer.dart';
 import '../data/import_parsers.dart';
@@ -26,6 +28,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
   int _step = 0;
   bool _busy = false;
   ImportProgress? _progress;
+  ImportJobRecord? _lastCommittedJob;
   String? _error;
   bool _permissionDenied = false;
   _ImportFilter _filter = _ImportFilter.all;
@@ -141,7 +144,25 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     if (proceed != true) {
       return null;
     }
+    if (mounted) {
+      setState(() {
+        _progress = const ImportProgress(
+          processed: 0,
+          total: 0,
+          phase: 'قراءة جهات اتصال الجهاز عبر القناة الأصلية',
+        );
+      });
+    }
     final contacts = await _deviceContacts.readContacts();
+    if (contacts != null && mounted) {
+      setState(() {
+        _progress = ImportProgress(
+          processed: contacts.length,
+          total: contacts.length,
+          phase: 'اكتملت قراءة ${contacts.length} جهة اتصال؛ جارٍ التطبيع والتحليل',
+        );
+      });
+    }
     if (contacts == null && mounted) {
       setState(() => _permissionDenied = true);
     }
@@ -254,6 +275,21 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     );
   }
 
+  void _applyDuplicateStrategy(ImportDecision decision) {
+    _applyBulkDecision(
+      decision,
+      predicate: (candidate) {
+        final duplicate = candidate.classification == ImportClassification.exactPhone ||
+            candidate.classification == ImportClassification.possibleDuplicate;
+        if (!duplicate) {
+          return false;
+        }
+        return decision == ImportDecision.skip ||
+            candidate.primaryMatch?.existingEntityId != null;
+      },
+    );
+  }
+
   Future<void> _commit() async {
     final analysis = _analysis;
     final jobId = _jobId;
@@ -280,10 +316,15 @@ class _ImportPageState extends ConsumerState<ImportPage> {
       if (!mounted) {
         return;
       }
+      final committedJob = await repository.findJob(jobId);
+      if (!mounted) {
+        return;
+      }
       setState(() {
         _busy = false;
         _step = 3;
         _progress = null;
+        _lastCommittedJob = committedJob;
       });
       ref.invalidate(importJobsProvider);
       ref.invalidate(pendingDuplicateCountProvider);
@@ -376,6 +417,24 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         title: const Text('استيراد وتنظيف'),
         actions: <Widget>[
           IconButton(
+            tooltip: 'مركز فرز الأرقام',
+            onPressed: _busy
+                ? null
+                : () => Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(builder: (_) => const NumberTriagePage()),
+                    ),
+            icon: const Icon(Icons.phone_missed_outlined),
+          ),
+          IconButton(
+            tooltip: 'ورشة التصنيف',
+            onPressed: _busy
+                ? null
+                : () => Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(builder: (_) => const ClassificationWorkshopPage()),
+                    ),
+            icon: const Icon(Icons.label_outline),
+          ),
+          IconButton(
             tooltip: 'مراجعة التكرارات',
             onPressed: _busy
                 ? null
@@ -436,10 +495,13 @@ class _ImportPageState extends ConsumerState<ImportPage> {
                     onSkipIncompleteAndServices: _skipIncompleteAndServices,
                     onCreateAllVisible: _createAllVisible,
                     onMergeConfirmedPhones: _mergeConfirmedPhones,
+                    onSkipDuplicates: () => _applyDuplicateStrategy(ImportDecision.skip),
+                    onMergeDuplicates: () => _applyDuplicateStrategy(ImportDecision.merge),
+                    onOverwriteDuplicates: () => _applyDuplicateStrategy(ImportDecision.overwrite),
                   ),
                 ],
                 if (_step == 3) ...<Widget>[
-                  const _CommittedBanner(),
+                  _CommittedBanner(job: _lastCommittedJob),
                   if (_progress != null) ...<Widget>[
                     const SizedBox(height: 12),
                     _ProgressCard(progress: _progress, busy: _busy),
@@ -632,6 +694,10 @@ class _AnalysisSummary extends StatelessWidget {
                 Chip(label: Text('أكواد خدمة ${analysis.serviceCodeCount}')),
               ],
             ),
+            const SizedBox(height: 8),
+            Text('تفصيل ما قبل الاستيراد', style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 6),
+            _BreakdownChips(breakdown: analysis.breakdown),
             if (progress != null && progress!.total > 0) ...<Widget>[
               const SizedBox(height: 10),
               LinearProgressIndicator(value: progress!.fraction),
@@ -650,6 +716,9 @@ class _AnalysisControls extends StatelessWidget {
   final VoidCallback onSkipIncompleteAndServices;
   final VoidCallback onCreateAllVisible;
   final VoidCallback onMergeConfirmedPhones;
+  final VoidCallback onSkipDuplicates;
+  final VoidCallback onMergeDuplicates;
+  final VoidCallback onOverwriteDuplicates;
 
   const _AnalysisControls({
     required this.analysis,
@@ -658,6 +727,9 @@ class _AnalysisControls extends StatelessWidget {
     required this.onSkipIncompleteAndServices,
     required this.onCreateAllVisible,
     required this.onMergeConfirmedPhones,
+    required this.onSkipDuplicates,
+    required this.onMergeDuplicates,
+    required this.onOverwriteDuplicates,
   });
 
   @override
@@ -719,6 +791,21 @@ class _AnalysisControls extends StatelessWidget {
                   icon: const Icon(Icons.merge_type_outlined),
                   label: const Text('دمج التطابقات الرقمية'),
                 ),
+                OutlinedButton.icon(
+                  onPressed: analysis.duplicateCount == 0 ? null : onSkipDuplicates,
+                  icon: const Icon(Icons.skip_next_outlined),
+                  label: const Text('تخطي التكرارات'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: analysis.duplicateCount == 0 ? null : onMergeDuplicates,
+                  icon: const Icon(Icons.merge_type_outlined),
+                  label: const Text('دمج التكرارات'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: analysis.duplicateCount == 0 ? null : onOverwriteDuplicates,
+                  icon: const Icon(Icons.swap_horiz_outlined),
+                  label: const Text('استبدال التكرارات'),
+                ),
               ],
             ),
             if (analysis.hasUnresolvedReview) ...<Widget>[
@@ -756,7 +843,7 @@ class _ImportCommitBar extends StatelessWidget {
             children: <Widget>[
               Expanded(
                 child: Text(
-                  'سيتم إنشاء ${analysis.createCount} / دمج ${analysis.mergeCount} / تخطي ${analysis.skipCount}',
+                  'جديد ${analysis.createCount} • تخطي ${analysis.skipCount} • دمج ${analysis.mergeCount} • استبدال ${analysis.overwriteCount} • معلّم ${analysis.flaggedCount}',
                   style: Theme.of(context).textTheme.labelLarge,
                 ),
               ),
@@ -786,13 +873,16 @@ class _CandidateCard extends StatelessWidget {
     final match = candidate.primaryMatch;
     final canMerge = match?.existingEntityId != null;
     final needsReview = candidate.decision == ImportDecision.review;
-    final initialDecision = !canMerge && candidate.decision == ImportDecision.merge
+    final initialDecision = !canMerge &&
+            (candidate.decision == ImportDecision.merge ||
+                candidate.decision == ImportDecision.overwrite)
         ? ImportDecision.review
         : candidate.decision;
     final items = <DropdownMenuItem<ImportDecision>>[
       const DropdownMenuItem(value: ImportDecision.review, child: Text('مراجعة يدوية')),
       const DropdownMenuItem(value: ImportDecision.createNew, child: Text('إنشاء سجل جديد')),
       if (canMerge) const DropdownMenuItem(value: ImportDecision.merge, child: Text('دمج مع السجل الموجود')),
+      if (canMerge) const DropdownMenuItem(value: ImportDecision.overwrite, child: Text('استبدال السجل الموجود')),
       const DropdownMenuItem(value: ImportDecision.skip, child: Text('تخطي')),
     ];
     return Card(
@@ -885,7 +975,7 @@ class _CandidateCard extends StatelessWidget {
       ImportClassification.exactPhone || ImportClassification.possibleDuplicate =>
         candidate.primaryMatch?.existingEntityId == null
             ? 'التكرار داخل الملف فقط؛ اختر إنشاء أو تخطي، ولا يوجد دمج مع سجل قائم.'
-            : 'يوجد تطابق مع سجل قائم؛ الدمج متاح فقط بعد اختيارك الصريح.',
+            : 'يوجد تطابق مع سجل قائم؛ الدمج أو الاستبدال متاح فقط بعد اختيارك الصريح.',
       ImportClassification.serviceCode => 'هذا كود خدمة وليس رقماً لشخص؛ القرار المقترح تخطي ويمكن تغييره.',
       ImportClassification.noPhone => 'بدون رقم هاتف؛ راجع الاسم والبيانات قبل إنشاء السجل أو تخطيه.',
       ImportClassification.incompletePhone =>
@@ -907,17 +997,56 @@ class _CandidateCard extends StatelessWidget {
 }
 
 class _CommittedBanner extends StatelessWidget {
-  const _CommittedBanner();
+  final ImportJobRecord? job;
+
+  const _CommittedBanner({required this.job});
 
   @override
   Widget build(BuildContext context) {
+    final committedJob = job;
     return Card(
       color: Theme.of(context).colorScheme.primaryContainer,
-      child: const ListTile(
-        leading: Icon(Icons.verified_outlined),
-        title: Text('تم اعتماد الاستيراد'),
-        subtitle: Text('يمكنك مراجعة العملية أو تنفيذ تراجع كامل من سجل العمليات.'),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            const ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.verified_outlined),
+              title: Text('تم اعتماد الاستيراد'),
+              subtitle: Text('يمكنك مراجعة العملية أو تنفيذ تراجع كامل من سجل العمليات.'),
+            ),
+            if (committedJob != null) ...<Widget>[
+              const Divider(),
+              Text('تفصيل ما بعد الاستيراد', style: Theme.of(context).textTheme.titleSmall),
+              const SizedBox(height: 6),
+              _BreakdownChips(breakdown: committedJob.breakdown),
+            ],
+          ],
+        ),
       ),
+    );
+  }
+}
+
+class _BreakdownChips extends StatelessWidget {
+  final ImportBreakdown breakdown;
+
+  const _BreakdownChips({required this.breakdown});
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: <Widget>[
+        Chip(label: Text('جديد ${breakdown.newRecords}')),
+        Chip(label: Text('تكرار متخطى ${breakdown.duplicatesSkipped}')),
+        Chip(label: Text('مدموج ${breakdown.duplicatesMerged}')),
+        Chip(label: Text('مستبدل ${breakdown.duplicatesOverwritten}')),
+        Chip(label: Text('غير صالح / معلّم ${breakdown.invalidFlagged}')),
+      ],
     );
   }
 }

@@ -1,0 +1,287 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/app_providers.dart';
+import '../domain/triage_models.dart';
+
+/// مركز فرز الأرقام — review, normalize, promote, or bulk-delete numbers
+/// flagged during VCF, CSV, XLSX, and device-contact imports.
+class NumberTriagePage extends ConsumerStatefulWidget {
+  const NumberTriagePage({super.key});
+
+  @override
+  ConsumerState<NumberTriagePage> createState() => _NumberTriagePageState();
+}
+
+class _NumberTriagePageState extends ConsumerState<NumberTriagePage> {
+  TriageIssueFilter _filter = TriageIssueFilter.all;
+  final Set<String> _selectedIds = <String>{};
+  final Map<String, String> _editedNumbers = <String, String>{};
+  bool _busy = false;
+  String? _message;
+
+  void _setFilter(TriageIssueFilter filter) {
+    if (_filter == filter) {
+      return;
+    }
+    setState(() {
+      _filter = filter;
+      _selectedIds.clear();
+      _message = null;
+    });
+  }
+
+  Future<void> _promote(NumberTriageItem item) async {
+    if (_busy) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _message = null;
+    });
+    try {
+      final repository = await ref.read(numberTriageRepositoryProvider.future);
+      await repository.promote(
+        item.id,
+        editedRawNumber: _editedNumbers[item.id],
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _editedNumbers.remove(item.id);
+        _selectedIds.remove(item.id);
+        _message = 'تمت ترقية الرقم إلى جهة اتصال نشطة.';
+      });
+      ref.invalidate(triageItemsProvider(_filter));
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _message = error.toString();
+      });
+    }
+  }
+
+  Future<void> _deleteSelected() async {
+    if (_busy || _selectedIds.isEmpty) {
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('حذف الأرقام المحددة؟'),
+        content: const Text('سيتم حذف العناصر غير الصالحة من قائمة الفرز فقط، مع بقاء جهات الاتصال النشطة دون تغيير.'),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('حذف'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _message = null;
+    });
+    try {
+      final repository = await ref.read(numberTriageRepositoryProvider.future);
+      final count = await repository.deleteMany(_selectedIds.toList(growable: false));
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _selectedIds.clear();
+        _message = 'تم حذف $count من الأرقام غير الصالحة.';
+      });
+      ref.invalidate(triageItemsProvider(_filter));
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _message = error.toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = ref.watch(triageItemsProvider(_filter));
+    return Scaffold(
+      appBar: AppBar(title: const Text('مركز فرز الأرقام')),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                const Text('راجع الأرقام الناقصة وأكواد الخدمة قبل إضافتها إلى جهات الاتصال.'),
+                const SizedBox(height: 10),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: TriageIssueFilter.values
+                        .map(
+                          (filter) => Padding(
+                            padding: const EdgeInsetsDirectional.only(end: 6),
+                            child: ChoiceChip(
+                              label: Text(filter.arabicLabel),
+                              selected: _filter == filter,
+                              onSelected: (_) => _setFilter(filter),
+                            ),
+                          ),
+                        )
+                        .toList(growable: false),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (_message != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Text(_message!, style: Theme.of(context).textTheme.bodySmall),
+            ),
+          Expanded(
+            child: items.when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (error, _) => Center(child: Text(error.toString())),
+              data: (values) {
+                if (values.isEmpty) {
+                  return const Center(child: Text('لا توجد أرقام معلّقة في هذا الفلتر.'));
+                }
+                return ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                  itemCount: values.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (context, index) {
+                    final item = values[index];
+                    return _TriageCard(
+                      item: item,
+                      selected: _selectedIds.contains(item.id),
+                      busy: _busy,
+                      initialNumber: _editedNumbers[item.id] ?? item.rawNumber,
+                      onSelected: (selected) {
+                        setState(() {
+                          if (selected == true) {
+                            _selectedIds.add(item.id);
+                          } else {
+                            _selectedIds.remove(item.id);
+                          }
+                        });
+                      },
+                      onNumberChanged: (value) => _editedNumbers[item.id] = value,
+                      onPromote: () => _promote(item),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: Row(
+            children: <Widget>[
+              Expanded(child: Text('المحدد: ${_selectedIds.length}')),
+              FilledButton.icon(
+                onPressed: _busy || _selectedIds.isEmpty ? null : _deleteSelected,
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('حذف المحدد'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TriageCard extends StatelessWidget {
+  final NumberTriageItem item;
+  final bool selected;
+  final bool busy;
+  final String initialNumber;
+  final ValueChanged<bool?> onSelected;
+  final ValueChanged<String> onNumberChanged;
+  final VoidCallback onPromote;
+
+  const _TriageCard({
+    required this.item,
+    required this.selected,
+    required this.busy,
+    required this.initialNumber,
+    required this.onSelected,
+    required this.onNumberChanged,
+    required this.onPromote,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Checkbox(value: selected, onChanged: busy ? null : onSelected),
+                Expanded(
+                  child: Text(
+                    item.displayName.isEmpty ? 'بدون اسم' : item.displayName,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                Chip(label: Text(item.issueLabel)),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text('المصدر: ${item.sourceLabel}', style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(height: 10),
+            TextFormField(
+              key: ValueKey<String>('triage-${item.id}'),
+              initialValue: initialNumber,
+              enabled: !busy,
+              keyboardType: TextInputType.phone,
+              textDirection: TextDirection.ltr,
+              decoration: const InputDecoration(
+                labelText: 'الرقم بعد التصحيح',
+                hintText: '+967 7xx xxx xxx',
+                isDense: true,
+              ),
+              onChanged: onNumberChanged,
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: OutlinedButton.icon(
+                onPressed: busy ? null : onPromote,
+                icon: const Icon(Icons.person_add_alt_1_outlined),
+                label: const Text('ترقية'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

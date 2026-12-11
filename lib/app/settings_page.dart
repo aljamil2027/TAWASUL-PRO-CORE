@@ -3,7 +3,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app_providers.dart';
 import '../core/ui/app_copy.dart';
+import '../features/classification/presentation/classification_workshop_page.dart';
 import '../features/import/presentation/import_page.dart';
+import '../features/triage/presentation/number_triage_page.dart';
 
 class SettingsPage extends ConsumerWidget {
   final bool encryptedHeader;
@@ -152,6 +154,26 @@ class SettingsPage extends ConsumerWidget {
                   trailing: const Icon(Icons.arrow_back_ios_new, size: 18),
                   onTap: () => Navigator.of(context).push<void>(
                     MaterialPageRoute<void>(builder: (_) => const DuplicateReviewPage()),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.phone_missed_outlined),
+                  title: const Text('مركز فرز الأرقام'),
+                  subtitle: const Text('تصحيح الأرقام المعلّمة وترقيتها أو حذفها جماعياً'),
+                  trailing: const Icon(Icons.arrow_back_ios_new, size: 18),
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(builder: (_) => const NumberTriagePage()),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.label_outline),
+                  title: const Text('ورشة التصنيف'),
+                  subtitle: const Text('تصنيف جماعي حسب الدفعة أو البادئة أو البحث'),
+                  trailing: const Icon(Icons.arrow_back_ios_new, size: 18),
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(builder: (_) => const ClassificationWorkshopPage()),
                   ),
                 ),
               ],

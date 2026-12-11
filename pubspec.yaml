@@ -1,7 +1,7 @@
 name: tawasul_pro
 description: TAWASUL PRO — التواصل الذكي، a privacy-first personal intelligence operating system.
 publish_to: "none"
-version: 0.3.1+5
+version: 0.3.1+6
 
 environment:
   sdk: ">=3.12.0 <4.0.0"

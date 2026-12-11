@@ -9,6 +9,10 @@ void main() {
     expect(DatabaseSchema.createImportJobsSql, contains('device_contacts'));
     expect(DatabaseSchema.createImportJobItemsSql, contains('snapshot_before_json'));
     expect(DatabaseSchema.createDuplicateCandidatesSql, contains('confidence_score'));
+    expect(DatabaseSchema.createImportJobsSql, contains('overwritten_count'));
+    expect(DatabaseSchema.createImportJobsSql, contains('flagged_count'));
+    expect(DatabaseSchema.createNumberTriageItemsSql, contains('issue_type'));
+    expect(DatabaseSchema.createNumberTriageItemsIndexSql, contains('idx_number_triage_items_queue'));
     expect(DatabaseSchema.createEntitiesSql, contains('search_normalized'));
     expect(DatabaseSchema.createEntitiesSql, contains('updated_at_utc'));
     expect(DatabaseSchema.createEntitiesSql, contains('revision'));

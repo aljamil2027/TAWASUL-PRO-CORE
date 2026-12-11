@@ -58,6 +58,7 @@ class EncryptedDatabase {
     );
     _databasePath = filePath;
     await DatabaseSchema.ensureImportSchema(database);
+    await DatabaseSchema.ensureWorkflowSchema(database);
     _fts5Supported = await DatabaseSchema.ensureSearchSchema(database);
     return filePath;
   }
