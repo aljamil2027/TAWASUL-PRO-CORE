@@ -38,19 +38,31 @@ void main() {
     expect(analysis.hasUnresolvedReview, isTrue);
   });
 
-  test('Arabic name similarity is a manual-review candidate, not a silent merge', () async {
+  test('Arabic name similarity is informational and never an import gate', () async {
     final analysis = await ImportEngine.analyzeRows(
       sourceType: ImportSourceType.vcf,
       sourceLabel: 'contacts.vcf',
       existing: existing,
       rows: const <ImportContactRow>[
-        ImportContactRow(rowNumber: 1, displayName: 'احمد صالِح'),
+        ImportContactRow(
+          rowNumber: 1,
+          displayName: 'احمد صالِح',
+          phones: <ImportPhoneValue>[
+            ImportPhoneValue(
+              rawNumber: '+967733000001',
+              normalizedE164: '+967733000001',
+              isIncomplete: false,
+            ),
+          ],
+        ),
       ],
     );
     final candidate = analysis.candidates.single;
-    expect(candidate.classification, ImportClassification.possibleDuplicate);
-    expect(candidate.primaryMatch?.reason, DuplicateMatchReason.exactNormalizedName);
-    expect(candidate.decision, ImportDecision.review);
+    expect(candidate.classification, ImportClassification.newRecord);
+    expect(candidate.matches, isEmpty);
+    expect(candidate.postImportReviewSuggested, isTrue);
+    expect(candidate.decision, ImportDecision.createNew);
+    expect(analysis.hasUnresolvedReview, isFalse);
   });
 
   test('new rows are ready for import but never inherit a merge decision', () async {
@@ -116,19 +128,56 @@ void main() {
     expect(duplicate.primaryMatch?.matchedCandidateId, analysis.candidates.first.candidateId);
   });
 
-  test('detects similar normalized Arabic names inside the same import file', () async {
+  test('intra-file exact normalized and similar Arabic names remain nonblocking hints', () async {
     final analysis = await ImportEngine.analyzeRows(
       sourceType: ImportSourceType.csv,
       sourceLabel: 'same-name.csv',
       existing: const <ExistingEntityForDuplicate>[],
       rows: const <ImportContactRow>[
-        ImportContactRow(rowNumber: 1, displayName: 'مريم عبدالله'),
-        ImportContactRow(rowNumber: 2, displayName: 'مريم عبد الله'),
+        ImportContactRow(
+          rowNumber: 1,
+          displayName: 'مريم عبدالله',
+          phones: <ImportPhoneValue>[
+            ImportPhoneValue(
+              rawNumber: '+967733000001',
+              normalizedE164: '+967733000001',
+              isIncomplete: false,
+            ),
+          ],
+        ),
+        ImportContactRow(
+          rowNumber: 2,
+          displayName: 'مريم عبد الله',
+          phones: <ImportPhoneValue>[
+            ImportPhoneValue(
+              rawNumber: '+967733000002',
+              normalizedE164: '+967733000002',
+              isIncomplete: false,
+            ),
+          ],
+        ),
+        ImportContactRow(
+          rowNumber: 3,
+          displayName: 'مريم عَبْدالله',
+          phones: <ImportPhoneValue>[
+            ImportPhoneValue(
+              rawNumber: '+967733000003',
+              normalizedE164: '+967733000003',
+              isIncomplete: false,
+            ),
+          ],
+        ),
       ],
     );
-    expect(analysis.possibleDuplicateCount, 1);
-    expect(analysis.candidates.last.classification, ImportClassification.possibleDuplicate);
-    expect(analysis.candidates.last.primaryMatch?.isIntraFile, isTrue);
+    expect(analysis.possibleDuplicateCount, 0);
+    expect(analysis.createCount, 3);
+    expect(analysis.postImportReviewCount, 2);
+    expect(analysis.candidates[1].postImportReviewSuggested, isTrue);
+    expect(analysis.candidates.last.classification, ImportClassification.newRecord);
+    expect(analysis.candidates.last.matches, isEmpty);
+    expect(analysis.candidates.last.postImportReviewSuggested, isTrue);
+    expect(analysis.candidates.last.decision, ImportDecision.createNew);
+    expect(analysis.hasUnresolvedReview, isFalse);
   });
 
   test('service codes are suggested for skipping and have no E.164 identity', () async {

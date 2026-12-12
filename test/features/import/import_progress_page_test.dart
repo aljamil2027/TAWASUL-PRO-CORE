@@ -4,11 +4,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tawasul_pro/core/app_providers.dart';
+import 'package:tawasul_pro/core/ui/ltr_text.dart';
 import 'package:tawasul_pro/features/import/data/device_contacts_importer.dart';
 import 'package:tawasul_pro/features/import/data/import_parsers.dart';
 import 'package:tawasul_pro/features/import/data/import_repository.dart';
 import 'package:tawasul_pro/features/import/domain/import_models.dart';
 import 'package:tawasul_pro/features/import/presentation/import_page.dart';
+
+import '../../support/import_first_fixture.dart';
 
 class _ContactsChannel implements DeviceContactsChannel {
   final List<String> calls;
@@ -45,6 +48,7 @@ class _Repository implements ImportRepository {
   final Future<List<ExistingEntityForDuplicate>>? pendingSnapshot;
   int snapshotReads = 0;
   int previewWrites = 0;
+  ImportAnalysis? committedAnalysis;
 
   _Repository(this.calls, {this.pendingSnapshot});
 
@@ -67,6 +71,27 @@ class _Repository implements ImportRepository {
     previewWrites++;
     return 'preview';
   }
+
+  @override
+  Future<void> commit(
+    String jobId,
+    ImportAnalysis analysis, {
+    ImportProgressCallback? onProgress,
+    int chunkSize = 500,
+  }) async {
+    calls.add('commit');
+    committedAnalysis = analysis;
+    onProgress?.call(
+      ImportProgress(
+        processed: analysis.totalRows,
+        total: analysis.totalRows,
+        phase: 'اكتمل الإدراج',
+      ),
+    );
+  }
+
+  @override
+  Future<ImportJobRecord?> findJob(String id) async => null;
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -151,6 +176,23 @@ Future<void> _beginDeviceImport(WidgetTester tester) async {
   await tester.tap(find.text('متابعة وطلب الصلاحية'));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
+}
+
+Future<_Repository> _showPreview(WidgetTester tester, ImportAnalysis analysis) async {
+  final calls = <String>[];
+  final repository = _Repository(calls);
+  final worker = _ControlledWorker(calls);
+  await _pumpPage(
+    tester,
+    repository: repository,
+    channel: _ContactsChannel(calls),
+    workerFactory: () => worker,
+  );
+  await _beginDeviceImport(tester);
+  worker.completion.complete(analysis);
+  await tester.pumpAndSettle();
+  expect(repository.previewWrites, 1);
+  return repository;
 }
 
 const _cancelKey = ValueKey<String>('import-analysis-cancel');
@@ -333,6 +375,165 @@ void main() {
     await tester.pump();
     expect(worker.isCancelled, isTrue);
     expect(repository.previewWrites, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final count in <int>[4333, 5000]) {
+    testWidgets('empty DB $count skewed Arabic enables one tap Commit and LTR filename', (
+      tester,
+    ) async {
+      final analysis = await tester.runAsync(
+        () => ImportEngine.analyzeDeviceContacts(
+          sourceLabel: 'جهات الاتصال.vcf',
+          contacts: importFirstSkewedContacts(count),
+          existing: const <ExistingEntityForDuplicate>[],
+        ),
+      );
+      expect(analysis, isNotNull);
+      final preview = analysis!;
+      expect(preview.reviewCount, 0);
+      expect(preview.createCount, count);
+      expect(preview.postImportReviewCount, greaterThan(0));
+      final repository = await _showPreview(tester, preview);
+      final button = find.byKey(const ValueKey<String>('import-commit'));
+      expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+      expect(find.text('اعتماد الاستيراد'), findsOneWidget);
+      expect(find.text('أكمل القرارات'), findsNothing);
+      expect(find.text('قرار المستخدم مطلوب'), findsNothing);
+      expect(find.widgetWithText(LtrText, 'جهات الاتصال.vcf'), findsOneWidget);
+      expect(tester.widget<Text>(find.text('جهات الاتصال.vcf')).textDirection, TextDirection.ltr);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(repository.committedAnalysis, isNotNull);
+      expect(repository.committedAnalysis!.createCount, count);
+      expect(repository.committedAnalysis!.reviewCount, 0);
+      expect(repository.committedAnalysis!.skipCount, 0);
+      expect(tester.takeException(), isNull);
+      _pass('empty DB $count skewed Arabic enables one tap Commit and LTR filename');
+    });
+  }
+
+  testWidgets(
+    'phone-only populated preview one tap Commit imports names and skips undecided phone duplicates',
+    (tester) async {
+      final analysis = await tester.runAsync(
+        () => ImportEngine.analyzeDeviceContacts(
+          sourceLabel: 'synthetic',
+          existing: const <ExistingEntityForDuplicate>[
+            ExistingEntityForDuplicate(
+              id: 'existing',
+              displayName: 'محمد عبدالله',
+              normalizedName: 'محمد عبدالله',
+              normalizedPhones: <String>['+967777123456'],
+            ),
+          ],
+          contacts: const <DeviceContactInput>[
+            DeviceContactInput(
+              displayName: 'محمد عبدالله',
+              phones: <ImportPhoneInput>[ImportPhoneInput(number: '+967733000001')],
+            ),
+            DeviceContactInput(
+              displayName: 'محمد عبد الله',
+              phones: <ImportPhoneInput>[ImportPhoneInput(number: '+967733000002')],
+            ),
+            DeviceContactInput(
+              displayName: 'محمد صالح',
+              phones: <ImportPhoneInput>[ImportPhoneInput(number: '+967733000003')],
+            ),
+            DeviceContactInput(
+              displayName: 'مطابق',
+              phones: <ImportPhoneInput>[ImportPhoneInput(number: '٠٠٩٦٧٧٧٧١٢٣٤٥٦')],
+            ),
+          ],
+        ),
+      );
+      expect(analysis, isNotNull);
+      final preview = analysis!;
+      expect(preview.createCount, 3);
+      expect(preview.reviewCount, 1);
+      expect(preview.candidates.take(3).every((item) => item.matches.isEmpty), isTrue);
+      final repository = await _showPreview(tester, preview);
+      final button = find.byKey(const ValueKey<String>('import-commit'));
+      expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+      expect(find.text('أكمل القرارات'), findsNothing);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(repository.committedAnalysis!.createCount, 3);
+      expect(repository.committedAnalysis!.skipCount, 1);
+      expect(repository.committedAnalysis!.reviewCount, 0);
+      expect(repository.committedAnalysis!.mergeCount, 0);
+      expect(preview.reviewCount, 1);
+      expect(tester.takeException(), isNull);
+      _pass(
+        'phone-only populated preview one tap Commit imports names and skips undecided phone duplicates',
+      );
+    },
+  );
+
+  for (final decision in <ImportDecision>[ImportDecision.merge, ImportDecision.overwrite]) {
+    testWidgets('Commit enabled for explicit ${decision.name} without createNew rows', (
+      tester,
+    ) async {
+      final preview = ImportAnalysis(
+        sourceType: ImportSourceType.csv,
+        sourceLabel: 'synthetic',
+        elapsedMilliseconds: 0,
+        candidates: <ImportCandidate>[
+          ImportCandidate(
+            candidateId: 'phone',
+            row: const ImportContactRow(rowNumber: 1, displayName: 'مطابق'),
+            classification: ImportClassification.exactPhone,
+            decision: decision,
+            matches: const <DuplicateMatch>[
+              DuplicateMatch(
+                existingEntityId: 'existing',
+                existingDisplayName: 'اصطناعي',
+                reason: DuplicateMatchReason.exactE164,
+                confidenceScore: 1,
+              ),
+            ],
+          ),
+        ],
+      );
+      final repository = await _showPreview(tester, preview);
+      final button = find.byKey(const ValueKey<String>('import-commit'));
+      expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(repository.committedAnalysis!.candidates.single.decision, decision);
+      expect(repository.committedAnalysis!.createCount, 0);
+      expect(repository.committedAnalysis!.reviewCount, 0);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('Commit remains disabled when every row is skip or pending review', (tester) async {
+    const preview = ImportAnalysis(
+      sourceType: ImportSourceType.csv,
+      sourceLabel: 'synthetic',
+      elapsedMilliseconds: 0,
+      candidates: <ImportCandidate>[
+        ImportCandidate(
+          candidateId: 'skip',
+          row: ImportContactRow(rowNumber: 1, displayName: 'خدمة'),
+          classification: ImportClassification.serviceCode,
+          matches: <DuplicateMatch>[],
+          decision: ImportDecision.skip,
+        ),
+        ImportCandidate(
+          candidateId: 'phone',
+          row: ImportContactRow(rowNumber: 2, displayName: 'مطابق'),
+          classification: ImportClassification.exactPhone,
+          matches: <DuplicateMatch>[],
+        ),
+      ],
+    );
+    final repository = await _showPreview(tester, preview);
+    expect(
+      tester.widget<FilledButton>(find.byKey(const ValueKey<String>('import-commit'))).onPressed,
+      isNull,
+    );
+    expect(repository.committedAnalysis, isNull);
     expect(tester.takeException(), isNull);
   });
 }

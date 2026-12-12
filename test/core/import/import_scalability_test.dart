@@ -104,11 +104,19 @@ void main() {
       ]);
       expect(metrics.toJson().values, everyElement(isA<int>()));
       expect(result.exactDuplicateCount, 1000);
+      expect(result.createCount, 4000);
+      expect(result.reviewCount, 1000);
+      expect(result.possibleDuplicateCount, 0);
+      expect(result.hasActionableDecisions, isTrue);
       expect(result.candidates.where((candidate) => candidate.matchSearchTruncated), isNotEmpty);
       expect(
         result.candidates
             .where((candidate) => candidate.matchSearchTruncated)
-            .every((candidate) => candidate.decision == ImportDecision.review),
+            .every(
+              (candidate) => candidate.classification == ImportClassification.exactPhone
+                  ? candidate.decision == ImportDecision.review
+                  : candidate.decision == ImportDecision.createNew,
+            ),
         isTrue,
       );
 
@@ -164,20 +172,18 @@ void main() {
     final candidate = analysis.candidates.single;
     expect(candidate.classification, ImportClassification.exactPhone);
     expect(candidate.decision, ImportDecision.review);
-    expect(
-      candidate.matches.map((match) => match.existingEntityId),
-      containsAll(<String>['phone', 'name']),
-    );
+    expect(candidate.matches.map((match) => match.existingEntityId), <String>['phone']);
+    expect(candidate.postImportReviewSuggested, isTrue);
     expect(candidate.primaryMatch!.existingEntityId, 'phone');
     expect(candidate.primaryMatch!.reason, DuplicateMatchReason.exactE164);
     expect(
-      candidate.matches.firstWhere((match) => match.existingEntityId == 'name').reason,
-      DuplicateMatchReason.exactNormalizedName,
+      candidate.matches.every((match) => match.reason == DuplicateMatchReason.exactE164),
+      isTrue,
     );
   });
 
   test(
-    'oversized database and intra-file fuzzy buckets require manual review without scans',
+    'oversized database and intra-file fuzzy buckets remain informational without scans',
     () async {
       final analysis = await ImportEngine.analyzeRows(
         sourceType: ImportSourceType.csv,
@@ -201,15 +207,19 @@ void main() {
         ),
       );
       expect(analysis.metrics.comparisons, 0);
+      expect(analysis.reviewCount, 0);
+      expect(analysis.hasActionableDecisions, isTrue);
+      expect(analysis.candidates.every((candidate) => candidate.postImportReviewSuggested), isTrue);
+      expect(analysis.candidates.every((candidate) => candidate.matches.isEmpty), isTrue);
       expect(analysis.metrics.skippedBucketCount, 2);
       expect(analysis.candidates.every((candidate) => candidate.matchSearchTruncated), isTrue);
       expect(
-        analysis.candidates.every((candidate) => candidate.decision == ImportDecision.review),
+        analysis.candidates.every((candidate) => candidate.decision == ImportDecision.createNew),
         isTrue,
       );
       expect(
         analysis.candidates.every(
-          (candidate) => candidate.classification == ImportClassification.possibleDuplicate,
+          (candidate) => candidate.classification == ImportClassification.newRecord,
         ),
         isTrue,
       );
@@ -269,9 +279,11 @@ void main() {
     );
     expect(analysis.metrics.comparisons, inInclusiveRange(count * 20, count * 40));
     expect(analysis.metrics.skippedBucketCount, 0);
+    expect(analysis.reviewCount, 0);
+    expect(analysis.hasActionableDecisions, isTrue);
     expect(analysis.candidates.every((candidate) => candidate.matchSearchTruncated), isTrue);
     expect(
-      analysis.candidates.every((candidate) => candidate.decision == ImportDecision.review),
+      analysis.candidates.every((candidate) => candidate.decision == ImportDecision.createNew),
       isTrue,
     );
   });

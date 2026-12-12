@@ -145,14 +145,16 @@ class ImportPhoneValue {
     this.incompleteReason,
   });
 
+  bool get isUsable => normalizedE164.isNotEmpty && !isIncomplete && !isServiceCode;
+
   Map<String, Object?> toJson() => <String, Object?>{
-        'rawNumber': rawNumber,
-        'label': label,
-        'normalizedE164': normalizedE164,
-        'isIncomplete': isIncomplete,
-        'isServiceCode': isServiceCode,
-        'incompleteReason': incompleteReason,
-      };
+    'rawNumber': rawNumber,
+    'label': label,
+    'normalizedE164': normalizedE164,
+    'isIncomplete': isIncomplete,
+    'isServiceCode': isServiceCode,
+    'incompleteReason': incompleteReason,
+  };
 
   factory ImportPhoneValue.fromJson(Map<String, Object?> json) {
     return ImportPhoneValue(
@@ -187,28 +189,29 @@ class ImportContactRow {
     this.tags = const <String>[],
   });
 
-  bool get hasUsablePhone => phones.any((phone) => phone.normalizedE164.isNotEmpty);
+  bool get hasUsablePhone => phones.any((phone) => phone.isUsable);
   bool get hasServiceCode => phones.any((phone) => phone.isServiceCode);
   bool get hasIncompletePhone => phones.any((phone) => phone.isIncomplete);
   bool get hasNoPhone => phones.isEmpty;
 
   Map<String, Object?> toJson() => <String, Object?>{
-        'rowNumber': rowNumber,
-        'displayName': displayName,
-        'givenName': givenName,
-        'familyName': familyName,
-        'organization': organization,
-        'notes': notes,
-        'phones': phones.map((phone) => phone.toJson()).toList(growable: false),
-        'tags': tags,
-      };
+    'rowNumber': rowNumber,
+    'displayName': displayName,
+    'givenName': givenName,
+    'familyName': familyName,
+    'organization': organization,
+    'notes': notes,
+    'phones': phones.map((phone) => phone.toJson()).toList(growable: false),
+    'tags': tags,
+  };
 
   factory ImportContactRow.fromJson(Map<String, Object?> json) {
     final rawPhones = (json['phones'] as List<Object?>? ?? const <Object?>[])
         .whereType<Map<Object?, Object?>>()
-        .map((phone) => ImportPhoneValue.fromJson(
-              phone.map((key, value) => MapEntry(key.toString(), value)),
-            ))
+        .map(
+          (phone) =>
+              ImportPhoneValue.fromJson(phone.map((key, value) => MapEntry(key.toString(), value))),
+        )
         .toList(growable: false);
     return ImportContactRow(
       rowNumber: json['rowNumber'] as int? ?? 0,
@@ -305,9 +308,14 @@ class ImportCandidate {
   final ImportClassification classification;
   final List<DuplicateMatch> matches;
   final ImportDecision decision;
-  /// Some fuzzy/exact fan-out was deliberately bounded. This is never a
-  /// negative duplicate verdict: the row must be reviewed explicitly.
+
+  /// Informational search limit, never an import gate by itself. Only an
+  /// actual usable-phone match may require a duplicate decision.
   final bool matchSearchTruncated;
+
+  /// Name-only findings belong to post-import Duplicate Review, not merging
+  /// or blocking the import preview. This flag contains no contact data.
+  final bool postImportReviewSuggested;
 
   const ImportCandidate({
     required this.candidateId,
@@ -316,6 +324,7 @@ class ImportCandidate {
     required this.matches,
     this.decision = ImportDecision.review,
     this.matchSearchTruncated = false,
+    this.postImportReviewSuggested = false,
   });
 
   DuplicateMatch? get primaryMatch => matches.isEmpty ? null : matches.first;
@@ -332,35 +341,40 @@ class ImportCandidate {
       matches: matches ?? this.matches,
       decision: decision ?? this.decision,
       matchSearchTruncated: matchSearchTruncated,
+      postImportReviewSuggested: postImportReviewSuggested,
     );
   }
 
   Map<String, Object?> toJson() => <String, Object?>{
-        'candidateId': candidateId,
-        'row': row.toJson(),
-        'classification': classification.wireValue,
-        'matches': matches.map((match) => match.toJson()).toList(growable: false),
-        'decision': decision.wireValue,
-        'matchSearchTruncated': matchSearchTruncated,
-      };
+    'candidateId': candidateId,
+    'row': row.toJson(),
+    'classification': classification.wireValue,
+    'matches': matches.map((match) => match.toJson()).toList(growable: false),
+    'decision': decision.wireValue,
+    'matchSearchTruncated': matchSearchTruncated,
+    'postImportReviewSuggested': postImportReviewSuggested,
+  };
 
   factory ImportCandidate.fromJson(Map<String, Object?> json) {
     final rawMatches = (json['matches'] as List<Object?>? ?? const <Object?>[])
         .whereType<Map<Object?, Object?>>()
-        .map((match) => DuplicateMatch.fromJson(
-              match.map((key, value) => MapEntry(key.toString(), value)),
-            ))
+        .map(
+          (match) =>
+              DuplicateMatch.fromJson(match.map((key, value) => MapEntry(key.toString(), value))),
+        )
         .toList(growable: false);
     return ImportCandidate(
       candidateId: json['candidateId'] as String? ?? '',
       row: ImportContactRow.fromJson(
-        (json['row'] as Map<Object?, Object?>? ?? const <Object?, Object?>{})
-            .map((key, value) => MapEntry(key.toString(), value)),
+        (json['row'] as Map<Object?, Object?>? ?? const <Object?, Object?>{}).map(
+          (key, value) => MapEntry(key.toString(), value),
+        ),
       ),
       classification: ImportClassificationWire.fromWire(json['classification'] as String?),
       matches: rawMatches,
       decision: ImportDecisionWire.fromWire(json['decision'] as String?),
       matchSearchTruncated: json['matchSearchTruncated'] as bool? ?? false,
+      postImportReviewSuggested: json['postImportReviewSuggested'] as bool? ?? false,
     );
   }
 }
@@ -436,20 +450,49 @@ class ImportAnalysis {
   });
 
   int get totalRows => candidates.length;
-  int get newCount => candidates.where((item) => item.classification == ImportClassification.newRecord).length;
-  int get exactDuplicateCount => candidates.where((item) => item.classification == ImportClassification.exactPhone).length;
-  int get possibleDuplicateCount => candidates.where((item) => item.classification == ImportClassification.possibleDuplicate).length;
-  int get incompletePhoneCount => candidates.where((item) => item.classification == ImportClassification.incompletePhone).length;
-  int get noPhoneCount => candidates.where((item) => item.classification == ImportClassification.noPhone).length;
-  int get serviceCodeCount => candidates.where((item) => item.classification == ImportClassification.serviceCode).length;
+  int get newCount =>
+      candidates.where((item) => item.classification == ImportClassification.newRecord).length;
+  int get exactDuplicateCount =>
+      candidates.where((item) => item.classification == ImportClassification.exactPhone).length;
+  int get possibleDuplicateCount => candidates
+      .where((item) => item.classification == ImportClassification.possibleDuplicate)
+      .length;
+  int get incompletePhoneCount => candidates
+      .where((item) => item.classification == ImportClassification.incompletePhone)
+      .length;
+  int get noPhoneCount =>
+      candidates.where((item) => item.classification == ImportClassification.noPhone).length;
+  int get serviceCodeCount =>
+      candidates.where((item) => item.classification == ImportClassification.serviceCode).length;
   int get reviewCount => candidates.where((item) => item.decision == ImportDecision.review).length;
-  int get createCount => candidates.where((item) => item.decision == ImportDecision.createNew).length;
+  int get createCount =>
+      candidates.where((item) => item.decision == ImportDecision.createNew).length;
   int get mergeCount => candidates.where((item) => item.decision == ImportDecision.merge).length;
   int get skipCount => candidates.where((item) => item.decision == ImportDecision.skip).length;
-  int get overwriteCount => candidates.where((item) => item.decision == ImportDecision.overwrite).length;
+  int get overwriteCount =>
+      candidates.where((item) => item.decision == ImportDecision.overwrite).length;
   int get duplicateCount => exactDuplicateCount + possibleDuplicateCount;
   int get flaggedCount => incompletePhoneCount + noPhoneCount + serviceCodeCount;
   bool get hasUnresolvedReview => candidates.any((item) => item.decision == ImportDecision.review);
+  int get postImportReviewCount =>
+      candidates.where((item) => item.postImportReviewSuggested).length;
+  bool get hasActionableDecisions => candidates.any(
+    (item) =>
+        item.decision == ImportDecision.createNew ||
+        item.decision == ImportDecision.merge ||
+        item.decision == ImportDecision.overwrite,
+  );
+
+  /// One-tap import never merges by implication. Unchosen phone duplicates
+  /// are explicitly skipped; existing persistence/rollback guards stay intact.
+  ImportAnalysis withPendingReviewsSkipped() => hasUnresolvedReview
+      ? withDecisions(
+          candidates
+              .where((item) => item.decision == ImportDecision.review)
+              .map((item) => item.candidateId),
+          ImportDecision.skip,
+        )
+      : this;
 
   ImportBreakdown get breakdown {
     final duplicateSkipped = candidates

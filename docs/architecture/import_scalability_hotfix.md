@@ -10,7 +10,7 @@ Let `M` be existing entities, `N` incoming rows, and `P` the total phone values.
 | --- | --- | --- |
 | Database duplicate matching | Full existing-entity scan for every incoming row: O(N × M), including repeated phone sets/name similarity | Build canonical-phone and `normalizeForComparison(displayName)` indexes once: O(M + P), followed by O(N + incoming phones) expected hash lookups with constant-bounded fan-out |
 | Fuzzy database/intra-file matching | Full DB scans and potentially unbounded same-prefix intra-file scans | At most 150 stored members per fuzzy bucket; skip oversized buckets; at most 20 similarity evaluations per scope, 40 per incoming row |
-| Exact match output | Potentially N × M materialized matches for a shared number/name | At most 40 materialized matches per row; truncated fan-out requires review |
+| Exact match output | Potentially N × M materialized matches for a shared number/name | At most 40 materialized matches per row; only actual phone matches are actionable, with bounded/truncated name findings remaining informational |
 | Duplicate snapshot | One entity query plus M serial, awaited phone queries | Two bulk reads (one for an empty entity set), grouping active phones by entity ID in O(M + P) memory work |
 
 With fixed-size names, matching is expected O(M + N + P), not O(N × M).
@@ -32,9 +32,25 @@ Already-normalized `analyzeRows` callers retain their country and phone flags.
   `skippedBucketCount`; **bucket keys never leave the worker**.
 - `comparisons` counts actual fine-grained fuzzy similarity evaluations in
   both scopes, not hash lookups. It is deterministic for the same ordered input.
-- Budget exhaustion, oversized buckets, and truncated exact fan-out set
-  `matchSearchTruncated`; even a row with no returned match is routed to
-  possible-duplicate/manual review, never silently classified as new.
+- **IMPORT FIRST, REVIEW LATER** supersedes the original name-bucket review
+  gate. Only usable, canonical phone identity matches against the database or
+  earlier incoming rows produce actionable `matches` and `exactPhone` review.
+  Name similarity (including exact normalized names), oversized buckets, and
+  exhausted comparison budgets never force a manual decision. Their
+  `postImportReviewSuggested` / `matchSearchTruncated` flags are informational,
+  point to post-import **مراجعة التكرارات**, and are not persisted as merge
+  suggestions. Valid rows without a phone match default to `createNew`, even
+  when names share a capped two-character bucket in an empty database.
+- Rows with no usable phone (missing, invalid/incomplete, or USSD such as
+  `*122#`) default to nonblocking `skip`; raw values remain available for
+  existing number triage. In mixed rows only usable phones gain identity keys.
+- **اعتماد الاستيراد** is enabled as soon as any create/merge/overwrite action
+  exists. One tap imports those actions and converts pending phone reviews to
+  explicit skips without implicitly merging or overwriting anything. The
+  preview explains that behavior; users may still choose a phone match's
+  merge/replace action before committing. The repository's unresolved-review
+  safety check and rollback/soft-merge semantics are unchanged. Source filenames,
+  including Arabic `.vcf` names, use `LtrText` within the RTL page.
 - `parseMs`, `normalizeMs`, and `deduplicateMs` are separate `Stopwatch`
   **delta laps**, not cumulative elapsed readings. `totalMs` includes all
   three worker phases and candidate serialization. Timing does not include
@@ -78,10 +94,18 @@ soft-merge rollback guard changes are needed.
   versus 5,000 incoming CSV rows. Twenty common Arabic first names occupy 40%
   of each population; remaining synthetic Arabic names contain no numeric
   suffix shortcut. Repeated analysis verifies deterministic comparison/skip
-  counts, indexed exact identity, manual review, and populated delta timings.
+  counts, indexed exact phone identity, nonblocking name hints, and populated delta timings.
   A generous 30-second **host-test** ceiling is secondary to the deterministic
   `comparisons <= 40 * incomingCount` assertion. The test emits one raw
   `IMPORT_SCALE existing=5000 incoming=5000 ...` line, which CI also requires.
+- `import_phone_only_gating_test.dart`: both **4,333 and 5,000** skewed Arabic
+  rows through VCF and device-contact paths with an empty database; every usable
+  distinct phone defaults to createNew with zero reviews and bounded work, even
+  when buckets truncate. A real populated SQLite database verifies normalized
+  phone matches (database/intra-file), distinct-phone `محمد عبدالله`,
+  `محمد عبد الله`, and `محمد صالح` createNew defaults, phone-only persisted
+  suggestions, one-tap skip/commit, unchanged existing records, and rollback.
+  Invalid, missing, service, and mixed-phone rows have nonblocking defaults.
 - `import_duplicate_snapshot_test.dart`: baseline-reader equivalence, archived
   and non-archived soft-merged exclusion, active/inactive/empty/no-phone cases,
   and exactly two reads at both 1 and 5,000 existing entities.
@@ -92,6 +116,10 @@ soft-merge rollback guard changes are needed.
 - `import_progress_page_test.dart`: Arabic RTL phase/counts, determinate bar,
   Cancel/reset, permission-before-repository ordering, contacts/snapshot/worker
   timeout cards with Retry, ignored late completions, and disposal cleanup.
+  The actual Commit button is immediately enabled for both empty-DB 4,333/5,000
+  analyses and populated phone-only previews without per-card changes. Tests tap
+  it and inspect submitted decisions, assert Arabic filename `LtrText`, preserve
+  explicit merge/replace actions, and keep all-skip/review previews disabled.
 - Existing Sprint 2 B2/D4/rollback, migration, and full host tests remain enabled.
 
 The existing `TAWASUL PRO CI` workflow remains authoritative for `flutter analyze`,

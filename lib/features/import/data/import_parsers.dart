@@ -988,29 +988,40 @@ class ImportEngine {
         tags: row.tags,
         phones: row.phones
             .map((phone) {
-              if (request['normalizePhones'] == true) {
-                return ImportParsers.phoneValue(
-                  phone.rawNumber,
-                  label: phone.label,
-                  defaultCountryCode: defaultCountryCode,
-                );
-              }
               // analyzeRows accepts already-normalized rows. Preserve the caller's
               // country and incomplete/service-code verdicts; canonicalize only
               // the supplied identity key rather than guessing from its raw text.
-              return ImportPhoneValue(
-                rawNumber: phone.rawNumber,
-                label: phone.label,
-                normalizedE164: phone.normalizedE164.isEmpty
-                    ? ''
-                    : normalizePhoneNumber(
-                        phone.normalizedE164,
-                        defaultCountryCode: defaultCountryCode,
-                      ),
-                isIncomplete: phone.isIncomplete,
-                isServiceCode: phone.isServiceCode,
-                incompleteReason: phone.incompleteReason,
-              );
+              final value = request['normalizePhones'] == true
+                  ? ImportParsers.phoneValue(
+                      phone.rawNumber,
+                      label: phone.label,
+                      defaultCountryCode: defaultCountryCode,
+                    )
+                  : ImportPhoneValue(
+                      rawNumber: phone.rawNumber,
+                      label: phone.label,
+                      normalizedE164: phone.normalizedE164.isEmpty
+                          ? ''
+                          : normalizePhoneNumber(
+                              phone.normalizedE164,
+                              defaultCountryCode: defaultCountryCode,
+                            ),
+                      isIncomplete: phone.isIncomplete,
+                      isServiceCode: phone.isServiceCode,
+                      incompleteReason: phone.incompleteReason,
+                    );
+              // Invalid/service values retain raw text for triage, but must
+              // never acquire an identity or be inserted as usable phones.
+              return value.isUsable
+                  ? value
+                  : ImportPhoneValue(
+                      rawNumber: value.rawNumber,
+                      label: value.label,
+                      normalizedE164: '',
+                      isIncomplete: value.isIncomplete,
+                      isServiceCode: value.isServiceCode,
+                      incompleteReason: value.incompleteReason,
+                    );
             })
             .toList(growable: false),
       );
@@ -1045,20 +1056,28 @@ class ImportEngine {
         priorByName: priorByName,
         stats: stats,
       );
-      final matches = result.matches;
+      // Name similarity and bounded buckets are advisory only. Keeping them
+      // out of matches also prevents preview persistence/UI from suggesting
+      // a merge against a name-only target.
+      final matches = result.matches
+          .where((match) => match.reason == DuplicateMatchReason.exactE164)
+          .toList(growable: false);
+      final postImportReviewSuggested =
+          result.truncated ||
+          result.matches.any((match) => match.reason != DuplicateMatchReason.exactE164);
       final row = incoming.row;
-      final hasExact = matches.any((match) => match.reason == DuplicateMatchReason.exactE164);
-      final classification = hasExact
-          ? ImportClassification.exactPhone
-          : matches.isNotEmpty || result.truncated
-          ? ImportClassification.possibleDuplicate
-          : row.hasServiceCode
-          ? ImportClassification.serviceCode
-          : row.hasNoPhone
-          ? ImportClassification.noPhone
-          : row.hasIncompletePhone
-          ? ImportClassification.incompletePhone
-          : ImportClassification.newRecord;
+      final ImportClassification classification;
+      if (row.hasUsablePhone) {
+        classification = matches.isEmpty
+            ? ImportClassification.newRecord
+            : ImportClassification.exactPhone;
+      } else if (row.hasServiceCode) {
+        classification = ImportClassification.serviceCode;
+      } else if (row.hasNoPhone) {
+        classification = ImportClassification.noPhone;
+      } else {
+        classification = ImportClassification.incompletePhone;
+      }
       candidates.add(
         ImportCandidate(
           candidateId: incoming.target.id,
@@ -1066,10 +1085,11 @@ class ImportEngine {
           classification: classification,
           matches: matches,
           matchSearchTruncated: result.truncated,
+          postImportReviewSuggested: postImportReviewSuggested,
           decision: switch (classification) {
             ImportClassification.newRecord => ImportDecision.createNew,
-            ImportClassification.serviceCode => ImportDecision.skip,
-            _ => ImportDecision.review,
+            ImportClassification.exactPhone => ImportDecision.review,
+            _ => ImportDecision.skip,
           },
         ),
       );
@@ -1186,7 +1206,7 @@ class ImportEngine {
           continue;
         }
         // Half the per-row budget for each scope prevents a DB bucket from
-        // starving intra-file detection. Unchecked tails require review.
+        // starving intra-file hints. Unchecked tails only suggest post-import review.
         if (compared >= maxComparisonsPerRow ~/ 2) {
           truncated = true;
           break;
@@ -1301,6 +1321,7 @@ class _NormalizedImportRow {
 
   _NormalizedImportRow(this.row, this.target)
     : phones = row.phones
+          .where((phone) => phone.isUsable)
           .map((phone) => phone.normalizedE164)
           .where((phone) => phone.isNotEmpty)
           .toSet();

@@ -180,6 +180,12 @@ jobs:
           lines = log.read_text(errors='replace').splitlines()
           required = {
               '5k-vs-5k benchmark test': r'IMPORT_TEST_PASS test/core/import/import_scalability_test\.dart: IMPORT_SCALE 5000 existing vs 5000 incoming',
+              'empty DB 4333 phone-only defaults': r'IMPORT_TEST_PASS test/core/import/import_phone_only_gating_test\.dart: empty DB 4333 skewed Arabic VCF and device imports default createNew',
+              'empty DB 5000 phone-only defaults': r'IMPORT_TEST_PASS test/core/import/import_phone_only_gating_test\.dart: empty DB 5000 skewed Arabic VCF and device imports default createNew',
+              'populated DB phone-only gating': r'IMPORT_TEST_PASS test/core/import/import_phone_only_gating_test\.dart: phone-only gating populated DB keeps name-only rows actionable and phones reviewable',
+              'empty DB 4333 one-tap Commit': r'IMPORT_TEST_PASS test/features/import/import_progress_page_test\.dart: empty DB 4333 skewed Arabic enables one tap Commit and LTR filename',
+              'empty DB 5000 one-tap Commit': r'IMPORT_TEST_PASS test/features/import/import_progress_page_test\.dart: empty DB 5000 skewed Arabic enables one tap Commit and LTR filename',
+              'populated preview one-tap Commit': r'IMPORT_TEST_PASS test/features/import/import_progress_page_test\.dart: phone-only populated preview one tap Commit imports names and skips undecided phone duplicates',
               'B2 snapshot exclusion': r'IMPORT_TEST_PASS test/core/import/import_duplicate_snapshot_test\.dart: B2 duplicateSnapshot bulk read',
               'constant bulk query count': r'IMPORT_TEST_PASS test/core/import/import_duplicate_snapshot_test\.dart: duplicateSnapshot query count is constant',
               'worker progress': r'IMPORT_TEST_PASS test/core/import/import_worker_test\.dart: worker progress emits',
