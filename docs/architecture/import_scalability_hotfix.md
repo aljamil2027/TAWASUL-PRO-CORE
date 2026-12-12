@@ -95,5 +95,10 @@ soft-merge rollback guard changes are needed.
 - Existing Sprint 2 B2/D4/rollback, migration, and full host tests remain enabled.
 
 The existing `TAWASUL PRO CI` workflow remains authoritative for `flutter analyze`,
-the full expanded `flutter test` log, and debug/release arm64 APK builds. No merge
+the full expanded `flutter test` log, and debug/release arm64 APK builds. A
+separate evidence step also republishes the exact required host test lines,
+benchmark, analyzer result, and complete passed/failed summary in one multiline
+check annotation and the job summary, without depending on artifact downloads. Static `IMPORT_TEST_PASS` labels are
+emitted only after the relevant assertions succeed, making the requested
+per-test proof independent of parallel reporter test-start label suppression. No merge
 or auto-merge is part of this hotfix.

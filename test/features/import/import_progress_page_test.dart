@@ -156,6 +156,12 @@ Future<void> _beginDeviceImport(WidgetTester tester) async {
 const _cancelKey = ValueKey<String>('import-analysis-cancel');
 const _retryKey = ValueKey<String>('import-analysis-retry');
 
+void _pass(String name) {
+  // Static test labels only; this line is emitted after the assertions.
+  // ignore: avoid_print
+  print('IMPORT_TEST_PASS test/features/import/import_progress_page_test.dart: $name');
+}
+
 void main() {
   testWidgets(
     'Arabic RTL progress shows real phase counts and Cancel resets busy state without DB writes',
@@ -212,6 +218,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(repository.previewWrites, 0);
       expect(tester.takeException(), isNull);
+      _pass(
+        'Arabic RTL progress shows real phase counts and Cancel resets busy state without DB writes',
+      );
     },
   );
 
@@ -272,6 +281,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(tester.takeException(), isNull);
+      _pass('$stage timeout shows Arabic Retry clears busy and never writes a preview');
     });
   }
 

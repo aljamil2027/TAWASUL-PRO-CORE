@@ -44,6 +44,12 @@ String _firstName(int index) => index < 2000
 String _name(int index) => '${_firstName(index)} الصالحي ${_arabicCode(index)}';
 String _phone(int index) => '+96777${index.toString().padLeft(7, '0')}';
 
+void _pass(String name) {
+  // Static test labels only; this line is emitted after the assertions.
+  // ignore: avoid_print
+  print('IMPORT_TEST_PASS test/core/import/import_scalability_test.dart: $name');
+}
+
 void main() {
   test(
     'IMPORT_SCALE 5000 existing vs 5000 incoming skewed Arabic stays within 40 comparisons per row',
@@ -122,6 +128,9 @@ void main() {
         'comparisons=${metrics.comparisons} skippedBucketCount=${metrics.skippedBucketCount} '
         'parse_ms=${metrics.parseMs} normalize_ms=${metrics.normalizeMs} '
         'deduplicate_ms=${metrics.deduplicateMs} total_ms=${metrics.totalMs}',
+      );
+      _pass(
+        'IMPORT_SCALE 5000 existing vs 5000 incoming skewed Arabic stays within 40 comparisons per row',
       );
     },
   );

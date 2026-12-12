@@ -127,6 +127,12 @@ Future<List<ExistingEntityForDuplicate>> _baselineSnapshot(Database db) async {
   return result;
 }
 
+void _pass(String name) {
+  // Static test labels only; this line is emitted after the assertions.
+  // ignore: avoid_print
+  print('IMPORT_TEST_PASS test/core/import/import_duplicate_snapshot_test.dart: $name');
+}
+
 void main() {
   setUpAll(sqfliteFfiInit);
 
@@ -196,6 +202,9 @@ void main() {
         )).single;
         expect(hidden['is_archived'], 0);
         expect(hidden['merged_into_entity_id'], 'visible-0');
+        _pass(
+          'B2 duplicateSnapshot bulk read excludes soft-merged and archived entities with identical active phones',
+        );
       } finally {
         await db.close();
       }
@@ -225,6 +234,7 @@ void main() {
       expect(snapshot, hasLength(5000));
       expect(snapshot.every((entity) => entity.normalizedPhones.length == 1), isTrue);
       expect(counting.reads, 2);
+      _pass('duplicateSnapshot query count is constant for one and five thousand entities');
     } finally {
       await db.close();
     }

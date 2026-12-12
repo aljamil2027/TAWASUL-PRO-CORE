@@ -54,6 +54,12 @@ Future<List<Object?>> _databaseState(Database db) async => <Object?>[
   await db.query('timeline_events'),
 ];
 
+void _pass(String name) {
+  // Static test labels only; this line is emitted after the assertions.
+  // ignore: avoid_print
+  print('IMPORT_TEST_PASS test/core/import/import_worker_test.dart: $name');
+}
+
 void main() {
   setUpAll(sqfliteFfiInit);
 
@@ -93,6 +99,7 @@ void main() {
     expect(events.length, lessThan(40));
     expect(worker.isRunning, isFalse);
     expect(worker.hasOpenPort, isFalse);
+    _pass('worker progress emits throttled parse normalize and deduplicate updates');
   });
 
   test(
@@ -138,6 +145,9 @@ void main() {
         );
         expect(retry.totalRows, 1);
         expect(await _databaseState(db), before);
+        _pass(
+          'worker cancellation kills computation closes ports and leaves all DB rows untouched',
+        );
       } finally {
         await db.close();
       }
@@ -169,6 +179,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 30));
       expect(events, hasLength(eventCount));
       expect(await _databaseState(db), before);
+      _pass('worker timeout terminates the isolate closes ports and leaves DB rows untouched');
     } finally {
       await db.close();
     }
