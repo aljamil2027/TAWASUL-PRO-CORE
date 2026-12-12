@@ -3,10 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../features/classification/data/classification_repository.dart';
 import '../features/classification/domain/classification_models.dart';
 import '../features/contacts/data/contacts_repository.dart';
+import '../features/contacts/data/duplicate_intelligence_repository.dart';
 import '../features/contacts/domain/contact.dart';
 import '../features/import/data/import_repository.dart';
 import '../features/import/domain/import_models.dart';
 import '../features/triage/data/number_triage_repository.dart';
+import '../features/triage/data/phone_sorting_repository.dart';
+import '../features/triage/domain/phone_sorting_models.dart';
 import '../features/triage/domain/triage_models.dart';
 import 'identity/identity_models.dart';
 import 'settings/app_settings_repository.dart';
@@ -29,6 +32,17 @@ final appSettingsRepositoryProvider = FutureProvider<AppSettingsRepository>((ref
 final defaultCountryCodeProvider = FutureProvider<String>((ref) async {
   final settings = await ref.watch(appSettingsRepositoryProvider.future);
   return settings.defaultCountryCode();
+});
+
+final duplicateIntelligenceRepositoryProvider =
+    FutureProvider<DuplicateIntelligenceRepository>((ref) async {
+  final database = await ref.watch(encryptedDatabaseProvider.future);
+  return DuplicateIntelligenceRepository(database.database);
+});
+
+final duplicateReviewSnapshotProvider = FutureProvider.autoDispose((ref) async {
+  final repository = await ref.watch(duplicateIntelligenceRepositoryProvider.future);
+  return repository.analyze();
 });
 
 final contactsRepositoryProvider = FutureProvider<ContactsRepository>((ref) async {
@@ -62,6 +76,23 @@ final triageItemsProvider = FutureProvider.autoDispose
     .family<List<NumberTriageItem>, TriageIssueFilter>((ref, filter) async {
   final repository = await ref.watch(numberTriageRepositoryProvider.future);
   return repository.list(filter);
+});
+
+final phoneSortingRepositoryProvider = FutureProvider<PhoneSortingRepository>((ref) async {
+  final database = await ref.watch(encryptedDatabaseProvider.future);
+  final countryCode = await ref.watch(defaultCountryCodeProvider.future);
+  return PhoneSortingRepository(database.database, defaultCountryCode: countryCode);
+});
+
+final phoneSortingRowsProvider = FutureProvider.autoDispose
+    .family((ref, PhoneSortingFilter filter) async {
+  final repository = await ref.watch(phoneSortingRepositoryProvider.future);
+  return repository.list(filter: filter);
+});
+
+final phoneSortingCountsProvider = FutureProvider.autoDispose((ref) async {
+  final repository = await ref.watch(phoneSortingRepositoryProvider.future);
+  return repository.counts();
 });
 
 final classificationRepositoryProvider = FutureProvider<ClassificationRepository>((ref) async {

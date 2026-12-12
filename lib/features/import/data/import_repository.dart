@@ -62,7 +62,7 @@ class ImportRepository {
     final entities = await database.query(
       'entities',
       columns: <String>['id', 'display_name', 'search_normalized'],
-      where: 'is_archived = 0',
+      where: 'is_archived = 0 AND merged_into_entity_id IS NULL',
       orderBy: 'updated_at_utc DESC',
     );
     final result = <ExistingEntityForDuplicate>[];
@@ -472,6 +472,7 @@ class ImportRepository {
       whereArgs: <Object?>[jobId],
       orderBy: 'created_at_utc ASC, id ASC',
     );
+    await _refuseRollbackForMergedEntities(allItems);
     final pendingItems = allItems
         .where((item) => (item['rollback_state'] as String? ?? 'pending') != 'processed')
         .toList(growable: false);
@@ -507,6 +508,31 @@ class ImportRepository {
       await _rollbackInsertedOnly(jobId, allItems, pendingItems, onProgress);
     } else {
       await _rollbackMixed(jobId, allItems, pendingItems, onProgress);
+    }
+  }
+
+  Future<void> _refuseRollbackForMergedEntities(
+    List<Map<String, Object?>> items,
+  ) async {
+    final entityIds = items
+        .map((item) => item['entity_id'] as String?)
+        .whereType<String>()
+        .toSet()
+        .toList(growable: false);
+    for (final chunk in ImportSqlLimits.chunkValues(entityIds)) {
+      final placeholders = List<String>.filled(chunk.length, '?').join(', ');
+      final rows = await database.rawQuery(
+        'SELECT 1 FROM contact_merge_history '
+        'WHERE undone_at_utc IS NULL AND '
+        '(survivor_entity_id IN ($placeholders) OR absorbed_entity_id IN ($placeholders)) LIMIT 1',
+        <Object?>[...chunk, ...chunk],
+      );
+      if (rows.isNotEmpty) {
+        throw StateError(
+          'لا يمكن التراجع عن الاستيراد لأن إحدى جهات الاتصال مرتبطة بعملية دمج نشطة. '
+          'تراجع عن الدمج أو استعد الجهة المدمجة أولاً ثم أعد المحاولة.',
+        );
+      }
     }
   }
 
