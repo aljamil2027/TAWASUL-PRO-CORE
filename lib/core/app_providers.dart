@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../features/classification/data/classification_repository.dart';
+import '../features/classification/data/classification_rules_repository.dart';
 import '../features/classification/domain/classification_models.dart';
 import '../features/contacts/data/contacts_repository.dart';
 import '../features/contacts/data/duplicate_intelligence_repository.dart';
@@ -102,6 +103,51 @@ final classificationRepositoryProvider = FutureProvider<ClassificationRepository
     database.database,
     defaultCountryCode: defaultCountryCode,
   );
+});
+
+final classificationRulesRepositoryProvider = FutureProvider<ClassificationRulesRepository>((ref) async {
+  final database = await ref.watch(encryptedDatabaseProvider.future);
+  final categories = await ref.watch(classificationRepositoryProvider.future);
+  return ClassificationRulesRepository(database: database.database, categories: categories);
+});
+
+final classificationScanProvider = FutureProvider.autoDispose((ref) async {
+  final repository = await ref.watch(classificationRulesRepositoryProvider.future);
+  return repository.scan();
+});
+
+final categoryAdoptionSummaryProvider = FutureProvider.autoDispose<Map<String, int>?>((ref) async {
+  final db = await ref.watch(encryptedDatabaseProvider.future);
+  final rows = await db.database.query(
+    'app_settings', columns: <String>['key', 'value'],
+    where: 'key IN (?, ?, ?, ?)',
+    whereArgs: const <Object?>[
+      'sprint3a_adopted_count', 'sprint3a_added_count',
+      'sprint3a_adoption_summary_acked', 'sprint3a_categories_seeded_v1',
+    ],
+  );
+  final values = <String, String>{for (final row in rows) row['key'] as String: row['value'] as String};
+  if (values['sprint3a_categories_seeded_v1'] != '1' ||
+      values['sprint3a_adoption_summary_acked'] != '0') return null;
+  return <String, int>{
+    'adopted': int.tryParse(values['sprint3a_adopted_count'] ?? '') ?? 0,
+    'added': int.tryParse(values['sprint3a_added_count'] ?? '') ?? 0,
+  };
+});
+
+final categoryCountsProvider = FutureProvider.autoDispose<Map<String, int>>((ref) async {
+  final repository = await ref.watch(classificationRepositoryProvider.future);
+  return repository.categoryCounts();
+});
+
+final recentClassificationHistoryProvider = FutureProvider.autoDispose((ref) async {
+  final repository = await ref.watch(classificationRepositoryProvider.future);
+  return repository.recentClassificationHistory();
+});
+
+final classificationHistoryForProvider = FutureProvider.autoDispose.family((ref, String entityId) async {
+  final repository = await ref.watch(classificationRepositoryProvider.future);
+  return repository.classificationHistoryFor(entityId);
 });
 
 final workshopContactsProvider = FutureProvider.autoDispose
