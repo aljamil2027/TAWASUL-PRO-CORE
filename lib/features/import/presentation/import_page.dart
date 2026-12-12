@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -14,17 +15,28 @@ import '../data/device_contacts_importer.dart';
 import '../data/import_parsers.dart';
 import '../domain/import_models.dart';
 
-enum _ImportFilter { all, newRecords, exactPhone, possibleDuplicate, incompletePhone, serviceCode }
+enum _ImportFilter { all, newRecords, exactPhone, postImportReview, incompletePhone, serviceCode }
 
 class ImportPage extends ConsumerStatefulWidget {
-  const ImportPage({super.key});
+  final DeviceContactsImporter deviceContacts;
+  final ImportTimeouts timeouts;
+  final ImportAnalysisWorker Function()? workerFactory;
+
+  const ImportPage({
+    super.key,
+    this.deviceContacts = const DeviceContactsImporter(),
+    this.timeouts = const ImportTimeouts(),
+    this.workerFactory,
+  });
 
   @override
   ConsumerState<ImportPage> createState() => _ImportPageState();
 }
 
 class _ImportPageState extends ConsumerState<ImportPage> {
-  final DeviceContactsImporter _deviceContacts = const DeviceContactsImporter();
+  ImportAnalysisWorker? _worker;
+  int _analysisGeneration = 0;
+  ImportSourceType? _retrySource;
   ImportAnalysis? _analysis;
   String? _jobId;
   int _step = 0;
@@ -35,12 +47,45 @@ class _ImportPageState extends ConsumerState<ImportPage> {
   bool _permissionDenied = false;
   _ImportFilter _filter = _ImportFilter.all;
 
+  bool _isCurrentAnalysis(int generation) => mounted && generation == _analysisGeneration;
+
+  void _cancelAnalysis() {
+    if (_step != 1) {
+      return;
+    }
+    _analysisGeneration++;
+    _worker?.cancel();
+    _worker = null;
+    setState(() {
+      _busy = false;
+      _step = 0;
+      _progress = null;
+      _analysis = null;
+      _jobId = null;
+      _error = null;
+      _permissionDenied = false;
+    });
+  }
+
+  @override
+  void dispose() {
+    _analysisGeneration++;
+    _worker?.cancel();
+    super.dispose();
+  }
+
   Future<void> _chooseSource(ImportSourceType sourceType) async {
     if (_busy) {
       return;
     }
+    final generation = ++_analysisGeneration;
+    final worker = widget.workerFactory?.call() ?? ImportAnalysisWorker();
+    _worker = worker;
+    _retrySource = sourceType;
     setState(() {
       _busy = true;
+      _analysis = null;
+      _jobId = null;
       _error = null;
       _permissionDenied = false;
       _filter = _ImportFilter.all;
@@ -48,81 +93,130 @@ class _ImportPageState extends ConsumerState<ImportPage> {
       _progress = const ImportProgress(processed: 0, total: 0, phase: 'جارٍ تجهيز المصدر');
     });
     try {
-      final repository = await ref.read(importRepositoryProvider.future);
-      final existing = await repository.duplicateSnapshot();
-      final defaultCountryCode = repository.defaultCountryCode;
-      ImportAnalysis analysis;
+      // Permission must precede even opening the repository: database startup
+      // and snapshot reads must never delay Android's READ_CONTACTS dialog.
+      List<DeviceContactInput>? contacts;
+      _PickedImportFile? file;
       if (sourceType == ImportSourceType.deviceContacts) {
-        final contacts = await _requestDeviceContactsPermission();
-        if (contacts == null) {
-          if (mounted) {
-            setState(() {
-              _busy = false;
-              _step = 0;
-              _progress = null;
-              _error = 'لم يتم منح صلاحية قراءة جهات الاتصال. لم يتم تغيير أي بيانات.';
-            });
-          }
+        contacts = await _requestDeviceContactsPermission(generation);
+        if (!_isCurrentAnalysis(generation)) {
           return;
         }
-        analysis = await ImportEngine.analyzeDeviceContacts(
+        if (contacts == null) {
+          worker.cancel();
+          _worker = null;
+          setState(() {
+            _busy = false;
+            _step = 0;
+            _progress = null;
+            _error = _permissionDenied
+                ? 'لم يتم منح صلاحية قراءة جهات الاتصال. لم يتم تغيير أي بيانات.'
+                : null;
+          });
+          return;
+        }
+      } else {
+        file = await _pickFile(sourceType);
+        if (!_isCurrentAnalysis(generation)) {
+          return;
+        }
+        if (file == null) {
+          _cancelAnalysis();
+          return;
+        }
+      }
+      setState(() {
+        _progress = const ImportProgress(
+          processed: 0,
+          total: 0,
+          phase: 'جارٍ قراءة لقطة التكرارات المحلية',
+        );
+      });
+      final repository = await ref
+          .read(importRepositoryProvider.future)
+          .timeout(widget.timeouts.snapshot);
+      if (!_isCurrentAnalysis(generation)) {
+        return;
+      }
+      final existing = await repository.duplicateSnapshot().timeout(widget.timeouts.snapshot);
+      if (!_isCurrentAnalysis(generation)) {
+        return;
+      }
+      void onProgress(ImportProgress progress) {
+        if (_isCurrentAnalysis(generation)) {
+          setState(() => _progress = progress);
+        }
+      }
+
+      final Future<ImportAnalysis> analysisFuture;
+      if (contacts != null) {
+        analysisFuture = ImportEngine.analyzeDeviceContacts(
           sourceLabel: sourceType.arabicLabel,
           contacts: contacts,
           existing: existing,
-          defaultCountryCode: defaultCountryCode,
+          defaultCountryCode: repository.defaultCountryCode,
+          worker: worker,
+          onProgress: onProgress,
+          timeout: widget.timeouts.analysis,
         );
       } else {
-        final file = await _pickFile(sourceType);
-        if (file == null) {
-          if (mounted) {
-            setState(() {
-              _busy = false;
-              _step = 0;
-              _progress = null;
-            });
-          }
-          return;
-        }
-        analysis = await ImportEngine.analyzeBytes(
+        analysisFuture = ImportEngine.analyzeBytes(
           sourceType: sourceType,
-          sourceLabel: file.name,
+          sourceLabel: file!.name,
           bytes: file.bytes,
           existing: existing,
-          defaultCountryCode: defaultCountryCode,
+          defaultCountryCode: repository.defaultCountryCode,
+          worker: worker,
+          onProgress: onProgress,
+          timeout: widget.timeouts.analysis,
         );
       }
-      final jobId = await repository.createPreviewJob(analysis);
-      if (!mounted) {
+      final analysis = await analysisFuture.timeout(widget.timeouts.analysis);
+      if (!_isCurrentAnalysis(generation)) {
         return;
       }
+      _worker = null;
+      // The cancellable read-only phase is over. Remove its Cancel action
+      // BEFORE beginning the existing atomic preview transaction. Cancellation
+      // during contacts/snapshot/worker analysis can therefore write no rows.
       setState(() {
         _analysis = analysis;
-        _jobId = jobId;
         _step = 2;
-        _busy = false;
         _progress = ImportProgress(
           processed: analysis.totalRows,
           total: analysis.totalRows,
-          phase: 'اكتمل التحليل محلياً خلال ${(analysis.elapsedMilliseconds / 1000).toStringAsFixed(1)} ثانية',
+          phase:
+              'اكتمل التحليل محلياً خلال ${(analysis.elapsedMilliseconds / 1000).toStringAsFixed(1)} ثانية',
         );
+      });
+      final jobId = await repository.createPreviewJob(analysis);
+      if (!_isCurrentAnalysis(generation)) {
+        return;
+      }
+      setState(() {
+        _jobId = jobId;
+        _busy = false;
       });
       ref.invalidate(importJobsProvider);
       ref.invalidate(pendingDuplicateCountProvider);
     } catch (error) {
-      if (!mounted) {
+      worker.cancel();
+      if (!_isCurrentAnalysis(generation)) {
         return;
       }
+      _worker = null;
       setState(() {
         _busy = false;
         _step = 0;
-        _permissionDenied = sourceType == ImportSourceType.deviceContacts;
-        _error = _friendlyError(error);
+        _analysis = null;
+        _jobId = null;
+        _error = error is ImportAnalysisCancelled ? null : _friendlyError(error);
         _progress = null;
       });
     }
   }
 
-  Future<List<DeviceContactInput>?> _requestDeviceContactsPermission() async {
+  Future<List<DeviceContactInput>?> _requestDeviceContactsPermission(int generation) async {
     final proceed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -143,29 +237,18 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         ],
       ),
     );
-    if (proceed != true) {
+    if (proceed != true || !_isCurrentAnalysis(generation)) {
       return null;
     }
-    if (mounted) {
-      setState(() {
-        _progress = const ImportProgress(
-          processed: 0,
-          total: 0,
-          phase: 'قراءة جهات اتصال الجهاز عبر القناة الأصلية',
-        );
-      });
-    }
-    final contacts = await _deviceContacts.readContacts();
-    if (contacts != null && mounted) {
-      setState(() {
-        _progress = ImportProgress(
-          processed: contacts.length,
-          total: contacts.length,
-          phase: 'اكتملت قراءة ${contacts.length} جهة اتصال؛ جارٍ التطبيع والتحليل',
-        );
-      });
-    }
-    if (contacts == null && mounted) {
+    setState(() {
+      _progress = const ImportProgress(
+        processed: 0,
+        total: 0,
+        phase: 'قراءة جهات اتصال الجهاز عبر القناة الأصلية',
+      );
+    });
+    final contacts = await widget.deviceContacts.readContacts().timeout(widget.timeouts.contacts);
+    if (_isCurrentAnalysis(generation) && contacts == null) {
       setState(() => _permissionDenied = true);
     }
     return contacts;
@@ -181,12 +264,12 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         ImportSourceType.deviceContacts => const <String>[],
       },
       withData: true,
-    );
+    ).timeout(widget.timeouts.contacts);
     if (result == null || result.files.isEmpty) {
       return null;
     }
     final file = result.files.single;
-    final bytes = file.bytes ?? (file.path == null ? null : await File(file.path!).readAsBytes());
+    final bytes = file.bytes ?? (file.path == null ? null : await File(file.path!).readAsBytes().timeout(widget.timeouts.contacts));
     if (bytes == null || bytes.isEmpty) {
       throw StateError('تعذر قراءة الملف المحدد.');
     }
@@ -194,6 +277,9 @@ class _ImportPageState extends ConsumerState<ImportPage> {
   }
 
   String _friendlyError(Object error) {
+    if (error is TimeoutException) {
+      return 'انتهت مهلة تجهيز الاستيراد. لم يتم تغيير أي بيانات. اضغط إعادة المحاولة.';
+    }
     final message = error.toString().replaceFirst(RegExp(r'^Bad state:\s*'), '').trim();
     return message.isEmpty ? 'تعذر إكمال العملية محلياً.' : message;
   }
@@ -204,22 +290,30 @@ class _ImportPageState extends ConsumerState<ImportPage> {
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('تعذر فتح إعدادات التطبيق تلقائياً. افتح إعدادات أندرويد ثم اسمح لجهات الاتصال يدوياً.')),
+      const SnackBar(
+        content: Text(
+          'تعذر فتح إعدادات التطبيق تلقائياً. افتح إعدادات أندرويد ثم اسمح لجهات الاتصال يدوياً.',
+        ),
+      ),
     );
   }
 
   List<ImportCandidate> _filteredCandidates(ImportAnalysis analysis) {
-    return analysis.candidates.where((candidate) {
-      return switch (_filter) {
-        _ImportFilter.all => true,
-        _ImportFilter.newRecords => candidate.classification == ImportClassification.newRecord,
-        _ImportFilter.exactPhone => candidate.classification == ImportClassification.exactPhone,
-        _ImportFilter.possibleDuplicate => candidate.classification == ImportClassification.possibleDuplicate,
-        _ImportFilter.incompletePhone => candidate.classification == ImportClassification.incompletePhone ||
-            candidate.classification == ImportClassification.noPhone,
-        _ImportFilter.serviceCode => candidate.classification == ImportClassification.serviceCode,
-      };
-    }).toList(growable: false);
+    return analysis.candidates
+        .where((candidate) {
+          return switch (_filter) {
+            _ImportFilter.all => true,
+            _ImportFilter.newRecords => candidate.classification == ImportClassification.newRecord,
+            _ImportFilter.exactPhone => candidate.classification == ImportClassification.exactPhone,
+            _ImportFilter.postImportReview => candidate.postImportReviewSuggested,
+            _ImportFilter.incompletePhone =>
+              candidate.classification == ImportClassification.incompletePhone ||
+                  candidate.classification == ImportClassification.noPhone,
+            _ImportFilter.serviceCode =>
+              candidate.classification == ImportClassification.serviceCode,
+          };
+        })
+        .toList(growable: false);
   }
 
   void _setCandidateDecision(ImportCandidate candidate, ImportDecision decision) {
@@ -281,28 +375,32 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     _applyBulkDecision(
       decision,
       predicate: (candidate) {
-        final duplicate = candidate.classification == ImportClassification.exactPhone ||
-            candidate.classification == ImportClassification.possibleDuplicate;
+        final duplicate = candidate.classification == ImportClassification.exactPhone;
         if (!duplicate) {
           return false;
         }
-        return decision == ImportDecision.skip ||
-            candidate.primaryMatch?.existingEntityId != null;
+        return decision == ImportDecision.skip || candidate.primaryMatch?.existingEntityId != null;
       },
     );
   }
 
   Future<void> _commit() async {
-    final analysis = _analysis;
+    final preview = _analysis;
     final jobId = _jobId;
-    if (analysis == null || jobId == null || analysis.hasUnresolvedReview || _busy) {
+    if (preview == null || jobId == null || !preview.hasActionableDecisions || _busy) {
       return;
     }
+    final analysis = preview.withPendingReviewsSkipped();
     setState(() {
+      _analysis = analysis;
       _busy = true;
       _step = 2;
       _error = null;
-      _progress = ImportProgress(processed: 0, total: analysis.totalRows, phase: 'بدء الإدراج الآمن');
+      _progress = ImportProgress(
+        processed: 0,
+        total: analysis.totalRows,
+        phase: 'بدء الإدراج الآمن',
+      );
     });
     try {
       final repository = await ref.read(importRepositoryProvider.future);
@@ -471,6 +569,15 @@ class _ImportPageState extends ConsumerState<ImportPage> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: <Widget>[
                           Text(_error!),
+                          if (_step == 0 && _retrySource != null) ...<Widget>[
+                            const SizedBox(height: 10),
+                            OutlinedButton.icon(
+                              key: const ValueKey<String>('import-analysis-retry'),
+                              onPressed: _busy ? null : () => _chooseSource(_retrySource!),
+                              icon: const Icon(Icons.refresh),
+                              label: const Text('إعادة المحاولة'),
+                            ),
+                          ],
                           if (_permissionDenied) ...<Widget>[
                             const SizedBox(height: 10),
                             OutlinedButton.icon(
@@ -486,7 +593,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
                 ],
                 const SizedBox(height: 16),
                 if (_step == 0) _SourceChooser(onChoose: _chooseSource),
-                if (_step == 1) _ProgressCard(progress: _progress, busy: _busy),
+                if (_step == 1) _ProgressCard(progress: _progress, busy: _busy, onCancel: _cancelAnalysis),
                 if (_step == 2 && analysis != null) ...<Widget>[
                   _AnalysisSummary(analysis: analysis, progress: _progress),
                   const SizedBox(height: 12),
@@ -626,7 +733,9 @@ class _ProgressCard extends StatelessWidget {
   final ImportProgress? progress;
   final bool busy;
 
-  const _ProgressCard({required this.progress, required this.busy});
+  final VoidCallback? onCancel;
+
+  const _ProgressCard({required this.progress, required this.busy, this.onCancel});
 
   @override
   Widget build(BuildContext context) {
@@ -637,19 +746,40 @@ class _ProgressCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            Text(value?.phase ?? 'جارٍ التحليل داخل Isolate', style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              value?.arabicPhase ?? 'جارٍ التحليل محلياً',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 14),
-            LinearProgressIndicator(value: value == null || value.total == 0 ? null : value.fraction),
+            LinearProgressIndicator(
+              value: value == null || value.total == 0 ? null : value.fraction,
+            ),
             const SizedBox(height: 10),
-            Text(value == null || value.total == 0 ? 'تحليل وتنظيف البيانات بعيداً عن واجهة المستخدم…' : '${value.processed} / ${value.total}'),
+            if (value == null || value.total == 0)
+              const Text('تحليل وتنظيف البيانات بعيداً عن واجهة المستخدم…')
+            else
+              LtrText('${_formatCount(value.processed)} / ${_formatCount(value.total)}'),
             if (busy) const SizedBox(height: 16),
-            if (busy) const Text('لا تغلق التطبيق أثناء تجهيز المعاينة.'),
+            if (busy && onCancel != null) ...<Widget>[
+              const Text('يمكنك إلغاء التحليل دون تغيير أي بيانات.'),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                key: const ValueKey<String>('import-analysis-cancel'),
+                onPressed: onCancel,
+                icon: const Icon(Icons.close),
+                label: const Text('إلغاء'),
+              ),
+            ] else if (busy)
+              const Text('لا تغلق التطبيق أثناء تجهيز المعاينة.'),
           ],
         ),
       ),
     );
   }
 }
+
+String _formatCount(int value) =>
+    value.toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+(?!\d))'), (match) => '${match[1]},');
 
 class _AnalysisSummary extends StatelessWidget {
   final ImportAnalysis analysis;
@@ -670,19 +800,18 @@ class _AnalysisSummary extends StatelessWidget {
               children: <Widget>[
                 const Text('معاينة '),
                 Expanded(
-                  child: Directionality(
-                    textDirection: TextDirection.ltr,
-                    child: Text(
-                      analysis.sourceLabel,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
+                  child: LtrText(
+                    analysis.sourceLabel,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleLarge,
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 6),
-            Text('اكتمل التحليل محلياً خلال ${(analysis.elapsedMilliseconds / 1000).toStringAsFixed(1)} ثانية'),
+            Text(
+              'اكتمل التحليل محلياً خلال ${(analysis.elapsedMilliseconds / 1000).toStringAsFixed(1)} ثانية',
+            ),
             const SizedBox(height: 12),
             Wrap(
               spacing: 6,
@@ -690,7 +819,7 @@ class _AnalysisSummary extends StatelessWidget {
               children: <Widget>[
                 Chip(label: Text('جديد ${analysis.newCount}')),
                 Chip(label: Text('تطابق برقم ${analysis.exactDuplicateCount}')),
-                Chip(label: Text('متشابه ${analysis.possibleDuplicateCount}')),
+                Chip(label: Text('مراجعة لاحقاً ${analysis.postImportReviewCount}')),
                 Chip(label: Text('غير مكتمل ${analysis.incompletePhoneCount}')),
                 Chip(label: Text('بدون رقم ${analysis.noPhoneCount}')),
                 Chip(label: Text('أكواد خدمة ${analysis.serviceCodeCount}')),
@@ -740,8 +869,12 @@ class _AnalysisControls extends StatelessWidget {
       (_ImportFilter.all, 'الكل', analysis.totalRows),
       (_ImportFilter.newRecords, 'جديد', analysis.newCount),
       (_ImportFilter.exactPhone, 'تطابق برقم', analysis.exactDuplicateCount),
-      (_ImportFilter.possibleDuplicate, 'متشابه', analysis.possibleDuplicateCount),
-      (_ImportFilter.incompletePhone, 'غير مكتمل', analysis.incompletePhoneCount + analysis.noPhoneCount),
+      (_ImportFilter.postImportReview, 'مراجعة لاحقاً', analysis.postImportReviewCount),
+      (
+        _ImportFilter.incompletePhone,
+        'غير مكتمل',
+        analysis.incompletePhoneCount + analysis.noPhoneCount,
+      ),
       (_ImportFilter.serviceCode, 'أكواد خدمة', analysis.serviceCodeCount),
     ];
     return Card(
@@ -813,7 +946,7 @@ class _AnalysisControls extends StatelessWidget {
             if (analysis.hasUnresolvedReview) ...<Widget>[
               const SizedBox(height: 8),
               Text(
-                'تبقى ${analysis.reviewCount} بطاقة تحتاج قراراً صريحاً قبل الاعتماد.',
+                'ستُتخطى ${analysis.reviewCount} مطابقة هاتفية غير محسومة عند الاعتماد؛ الدمج أو الاستبدال اختياري.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
@@ -833,7 +966,7 @@ class _ImportCommitBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final canCommit = !busy && !analysis.hasUnresolvedReview;
+    final canCommit = !busy && analysis.hasActionableDecisions;
     return Material(
       elevation: 10,
       color: Theme.of(context).colorScheme.surface,
@@ -845,16 +978,20 @@ class _ImportCommitBar extends StatelessWidget {
             children: <Widget>[
               Expanded(
                 child: Text(
-                  'جديد ${analysis.createCount} • تخطي ${analysis.skipCount} • دمج ${analysis.mergeCount} • استبدال ${analysis.overwriteCount} • معلّم ${analysis.flaggedCount}',
+                  'جديد ${analysis.createCount} • تخطي ${analysis.skipCount + analysis.reviewCount} • دمج ${analysis.mergeCount} • استبدال ${analysis.overwriteCount} • معلّم ${analysis.flaggedCount}',
                   style: Theme.of(context).textTheme.labelLarge,
                 ),
               ),
               FilledButton.icon(
+                key: const ValueKey<String>('import-commit'),
                 onPressed: canCommit ? onCommit : null,
                 icon: busy
-                    ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
                     : const Icon(Icons.check_circle_outline),
-                label: Text(analysis.hasUnresolvedReview ? 'أكمل القرارات' : 'اعتماد الاستيراد'),
+                label: const Text('اعتماد الاستيراد'),
               ),
             ],
           ),
@@ -873,18 +1010,28 @@ class _CandidateCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final match = candidate.primaryMatch;
-    final canMerge = match?.existingEntityId != null;
+    final canMerge =
+        match?.existingEntityId != null && match?.reason == DuplicateMatchReason.exactE164;
     final needsReview = candidate.decision == ImportDecision.review;
-    final initialDecision = !canMerge &&
+    final initialDecision =
+        !canMerge &&
             (candidate.decision == ImportDecision.merge ||
                 candidate.decision == ImportDecision.overwrite)
         ? ImportDecision.review
         : candidate.decision;
     final items = <DropdownMenuItem<ImportDecision>>[
-      const DropdownMenuItem(value: ImportDecision.review, child: Text('مراجعة يدوية')),
+      const DropdownMenuItem(
+        value: ImportDecision.review,
+        child: Text('مراجعة لاحقاً (تخطي عند الاعتماد)'),
+      ),
       const DropdownMenuItem(value: ImportDecision.createNew, child: Text('إنشاء سجل جديد')),
-      if (canMerge) const DropdownMenuItem(value: ImportDecision.merge, child: Text('دمج مع السجل الموجود')),
-      if (canMerge) const DropdownMenuItem(value: ImportDecision.overwrite, child: Text('استبدال السجل الموجود')),
+      if (canMerge)
+        const DropdownMenuItem(value: ImportDecision.merge, child: Text('دمج مع السجل الموجود')),
+      if (canMerge)
+        const DropdownMenuItem(
+          value: ImportDecision.overwrite,
+          child: Text('استبدال السجل الموجود'),
+        ),
       const DropdownMenuItem(value: ImportDecision.skip, child: Text('تخطي')),
     ];
     return Card(
@@ -944,7 +1091,7 @@ class _CandidateCard extends StatelessWidget {
                 ),
               if (match.isIntraFile)
                 Text(
-                  'هذا السجل لم يُنشأ بعد؛ الدمج غير متاح هنا. اختر إنشاء أو تخطي صراحةً.',
+                  'هذا تطابق هاتفي داخل الملف؛ سيُتخطى عند الاعتماد ما لم تختر إنشاءه صراحةً.',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
             ],
@@ -952,7 +1099,7 @@ class _CandidateCard extends StatelessWidget {
             DropdownButtonFormField<ImportDecision>(
               initialValue: initialDecision,
               decoration: InputDecoration(
-                labelText: needsReview ? 'قرار المستخدم مطلوب' : 'الإجراء المقترح',
+                labelText: needsReview ? 'مطابقة هاتفية — الدمج اختياري' : 'الإجراء المقترح',
               ),
               items: items,
               onChanged: (decision) {
@@ -972,16 +1119,24 @@ class _CandidateCard extends StatelessWidget {
   }
 
   String _decisionHint() {
+    if (candidate.classification == ImportClassification.newRecord &&
+        candidate.postImportReviewSuggested) {
+      return 'تشابه الأسماء أو بلوغ حد الفحص معلومة غير مانعة؛ سيُنشأ سجل جديد. '
+          'يمكنك فتح مراجعة التكرارات بعد الاستيراد.';
+    }
     return switch (candidate.classification) {
-      ImportClassification.newRecord => 'لا يوجد تطابق؛ سيُنشأ سجل جديد إذا أبقيت القرار المقترح.',
+      ImportClassification.newRecord =>
+        'لا يوجد تطابق هاتفي؛ سيُنشأ سجل جديد إذا أبقيت القرار المقترح.',
       ImportClassification.exactPhone || ImportClassification.possibleDuplicate =>
         candidate.primaryMatch?.existingEntityId == null
-            ? 'التكرار داخل الملف فقط؛ اختر إنشاء أو تخطي، ولا يوجد دمج مع سجل قائم.'
-            : 'يوجد تطابق مع سجل قائم؛ الدمج أو الاستبدال متاح فقط بعد اختيارك الصريح.',
-      ImportClassification.serviceCode => 'هذا كود خدمة وليس رقماً لشخص؛ القرار المقترح تخطي ويمكن تغييره.',
-      ImportClassification.noPhone => 'بدون رقم هاتف؛ راجع الاسم والبيانات قبل إنشاء السجل أو تخطيه.',
+            ? 'تطابق هاتفي داخل الملف؛ سيُتخطى عند الاعتماد إن بقي للمراجعة، ولا يوجد دمج مع سجل قائم.'
+            : 'تطابق هاتفي مع سجل قائم؛ اختر الدمج أو الاستبدال صراحةً، وإلا سيُتخطى عند الاعتماد.',
+      ImportClassification.serviceCode =>
+        'هذا كود خدمة وليس رقماً لشخص؛ القرار المقترح تخطي ويمكن تغييره.',
+      ImportClassification.noPhone =>
+        'بدون رقم هاتف؛ سيُتخطى تلقائياً ويمكن مراجعته في مركز فرز الأرقام.',
       ImportClassification.incompletePhone =>
-        'الرقم غير مكتمل؛ راجع الرقم الخام وسبب النقص قبل إنشاء السجل.',
+        'الرقم غير مكتمل؛ سيُتخطى تلقائياً ويمكن مراجعته في مركز فرز الأرقام.',
     };
   }
 
