@@ -3,9 +3,9 @@ import 'package:sqflite_sqlcipher/sqflite.dart';
 import '../phone/phone_number_normalizer.dart';
 import '../storage/database_schema.dart';
 import '../storage/search_index_sync.dart';
-import 'tag_slugger.dart';
 import '../text/arabic_text_normalizer.dart';
 import 'identity_models.dart';
+import 'tag_slugger.dart';
 import 'uuid_value.dart';
 
 class IdentityRepository {

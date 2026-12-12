@@ -116,6 +116,7 @@ void main() {
       final timelineAfterRollback = (await database.rawQuery('SELECT COUNT(*) AS n FROM timeline_events')).single['n'] as int;
       expect(timelineAfterRollback, greaterThanOrEqualTo(timelineBeforeRollback));
       expect((await database.rawQuery("SELECT COUNT(*) AS n FROM timeline_events WHERE event_type = 'import_rollback'")).single['n'], 1);
+      // ignore: avoid_print
       print('IMPORT_ROLLBACK_SOFT_DELETE entities=5001 archived=5000 active=1 timeline_before=$timelineBeforeRollback timeline_after=$timelineAfterRollback allow_append_only_rollback=${rollbackFlag.isEmpty ? 'absent' : rollbackFlag.single['value']}');
       expect(
         (await database.rawQuery("SELECT COUNT(*) AS count FROM import_job_items WHERE rollback_state = 'processed'")).single['count'],

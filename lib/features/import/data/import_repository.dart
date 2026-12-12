@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 
 import '../../../core/identity/identity_models.dart';
-import '../../../core/identity/uuid_value.dart';
 import '../../../core/identity/tag_slugger.dart';
+import '../../../core/identity/uuid_value.dart';
 import '../../../core/text/arabic_text_normalizer.dart';
 import '../../triage/domain/triage_models.dart';
 import '../domain/import_models.dart';

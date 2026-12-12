@@ -168,6 +168,7 @@ void main() {
     expect((await restored.rawQuery('SELECT COUNT(*) AS c FROM classification_history')).single['c'], 1);
     expect((await restored.rawQuery('SELECT COUNT(*) AS c FROM classification_rules')).single['c'], greaterThan(0));
     expect((await restored.rawQuery('SELECT COUNT(*) AS c FROM classification_suggestion_dismissals')).single['c'], 1);
+    // ignore: avoid_print
     print('SPRINT3A_BACKUP_RESTORE tables=classification_rules,classification_suggestion_dismissals,classification_history,contact_trust_history integrity=ok');
     await restored.close();
 

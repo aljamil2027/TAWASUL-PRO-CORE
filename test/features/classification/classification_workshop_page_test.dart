@@ -11,17 +11,67 @@ import 'package:tawasul_pro/features/import/domain/import_models.dart';
 
 class _FakeClassificationRepository implements ClassificationRepository {
   final List<WorkshopContact> _contacts;
+  List<WorkshopContact> _matching(WorkshopFilter filter) =>
+      filter.scope == WorkshopScope.uncategorized
+          ? _contacts.where((item) => item.tagNames.isEmpty).toList()
+          : _contacts;
   WorkshopFilter lastFilter = const WorkshopFilter();
   List<String> appliedIds = <String>[];
   ClassificationAction? lastAction;
   String? lastTagName;
+
+  @override
+  Future<int> countMatching(WorkshopFilter filter) async => _matching(filter).length;
+
+  @override
+  Future<int> archiveMatchingFilter(WorkshopFilter filter) async => _matching(filter).length;
+
+  @override
+  Future<int> archiveEntityIds(Iterable<String> entityIds) async => entityIds.length;
+
+  @override
+  Future<Map<String, int>> categoryCounts() async => const <String, int>{};
+
+  @override
+  Future<List<String>> matchingEntityIds(WorkshopFilter filter) async => _matching(filter).map((item) => item.id).toList();
+
+  @override
+  Stream<List<String>> matchingEntityIdChunks(WorkshopFilter filter, {int chunkSize = 400}) async* {
+    final ids = _matching(filter).map((item) => item.id).toList();
+    for (var start = 0; start < ids.length; start += chunkSize) {
+      yield ids.skip(start).take(chunkSize).toList();
+    }
+  }
+
+  @override
+  Future<int> applyBatchToFilter({required WorkshopFilter filter, required ClassificationAction action, String? tagName, String? fromTagName, String source = 'bulk'}) async {
+    appliedIds = _matching(filter).map((item) => item.id).toList();
+    lastAction = action;
+    lastTagName = tagName;
+    return appliedIds.length;
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> recentClassificationHistory({int limit = 100}) async => const <Map<String, Object?>>[];
+
+  @override
+  Future<String> createCategory(String name) async => name;
+
+  @override
+  Future<void> renameCategory(String categoryId, String name) async {}
+
+  @override
+  Future<int> deleteCategory(String categoryId) async => 0;
+
+  @override
+  Future<List<Map<String, Object?>>> classificationHistoryFor(String entityId) async => const <Map<String, Object?>>[];
 
   _FakeClassificationRepository(this._contacts);
 
   @override
   Future<List<WorkshopContact>> list(WorkshopFilter filter) async {
     lastFilter = filter;
-    return _contacts;
+    return _matching(filter);
   }
 
   @override
@@ -30,6 +80,7 @@ class _FakeClassificationRepository implements ClassificationRepository {
     required ClassificationAction action,
     String? tagName,
     String? fromTagName,
+    String source = 'bulk',
   }) async {
     appliedIds = entityIds;
     lastAction = action;
@@ -71,6 +122,9 @@ void main() {
           tagsProvider.overrideWith((ref) async => const <TagRecord>[]),
           importJobsProvider.overrideWith((ref) async => const <ImportJobRecord>[]),
           contactsProvider('').overrideWith((ref) async => const <Contact>[]),
+          categoryAdoptionSummaryProvider.overrideWith((ref) async => const <String, int>{'adopted': 2, 'added': 17}),
+          categoryCountsProvider.overrideWith((ref) async => const <String, int>{}),
+          recentClassificationHistoryProvider.overrideWith((ref) async => const <Map<String, Object?>>[]),
         ],
         child: MaterialApp(
           home: const Directionality(
@@ -82,29 +136,40 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('ورشة التصنيف'), findsOneWidget);
+    expect(find.text('مركز التحكم بالجهات'), findsOneWidget);
+    expect(find.text('تم تبنّي 2 تصنيفاً قائماً وإضافة 17 تصنيفاً افتراضياً'), findsOneWidget);
     expect(find.text('بدون تصنيف'), findsWidgets);
     expect(find.text('بحث FTS5'), findsOneWidget);
-    expect(find.text('تطبيق على المحدد'), findsOneWidget);
+    expect(find.text('تطبيق'), findsOneWidget);
     expect(find.text('أحمد'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'بدون تصنيف'));
+    final uncategorizedChip = find.widgetWithText(ChoiceChip, 'غير مصنف');
+    await tester.ensureVisible(uncategorizedChip);
+    await tester.tap(uncategorizedChip);
     await tester.pumpAndSettle();
     expect(repository.lastFilter.scope, WorkshopScope.uncategorized);
 
-    await tester.tap(find.byType(Checkbox).first);
+    final firstContact = find.byKey(const ValueKey<String>('workshop-contact-c2'));
+    await tester.ensureVisible(firstContact);
+    await tester.tap(firstContact);
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const ValueKey<String>('workshop-tag')),
-      'مهم',
+    expect(find.text('المحدد: 1'), findsOneWidget);
+    final tagField = find.byKey(const ValueKey<String>('workshop-tag'));
+    await tester.enterText(tagField, 'مهم');
+    expect(tester.widget<TextFormField>(tagField).controller!.text, 'مهم');
+    final applyButton = tester.widget<FilledButton>(
+      find.byKey(const ValueKey<String>('workshop-apply')),
     );
-    await tester.tap(find.text('تطبيق على المحدد'));
+    expect(applyButton.onPressed, isNotNull);
+    final applyButtonFinder = find.byKey(const ValueKey<String>('workshop-apply'));
+    await tester.ensureVisible(applyButtonFinder);
+    await tester.tap(applyButtonFinder);
     await tester.pumpAndSettle();
 
-    expect(repository.appliedIds, contains('c1'));
+    expect(repository.appliedIds, contains('c2'));
     expect(repository.lastAction, ClassificationAction.assign);
     expect(repository.lastTagName, 'مهم');
-    expect(find.text('تم تطبيق الإجراء على 1 سجل.'), findsOneWidget);
+    expect(find.text('تم تطبيق الإجراء على 1 جهة.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

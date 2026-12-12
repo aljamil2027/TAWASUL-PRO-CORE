@@ -260,8 +260,31 @@ void main() {
         print('SPRINT3_PERF analysis_ms=$analysisMilliseconds insert_ms=$insertMilliseconds rollback_ms=$rollbackMilliseconds rows=${analysis.totalRows}');
         expect(rollbackProgress, 600);
         expect((await repository.findJob(job))!.status, ImportJobStatus.rolledBack);
-        expect((await database.rawQuery('SELECT COUNT(*) AS count FROM entities')).single['count'], afterSmallImports);
-        expect((await database.rawQuery('SELECT COUNT(*) AS count FROM entity_phones')).single['count'], baselinePhonesAfterSmallImports);
+        expect(
+          (await database.rawQuery('SELECT COUNT(*) AS count FROM entities')).single['count'],
+          afterSmallImports + 600,
+        );
+        expect(
+          (await database.rawQuery('SELECT COUNT(*) AS count FROM entities WHERE is_archived = 0')).single['count'],
+          afterSmallImports,
+        );
+        expect(
+          (await database.rawQuery('SELECT COUNT(*) AS count FROM entities WHERE is_archived = 1')).single['count'],
+          600,
+        );
+        expect(
+          (await database.rawQuery('SELECT COUNT(*) AS count FROM entity_phones')).single['count'],
+          baselinePhonesAfterSmallImports + 600,
+        );
+        expect(
+          (await database.rawQuery('''
+SELECT COUNT(*) AS count
+FROM entity_phones p
+INNER JOIN entities e ON e.id = p.entity_id
+WHERE e.is_archived = 0
+''')).single['count'],
+          baselinePhonesAfterSmallImports,
+        );
         expect((await database.query('entities', where: 'id = ?', whereArgs: <Object?>['baseline-entity'])).single['display_name'], 'أحمد قبل الاستيراد');
         expect((await database.query('entity_phones', where: 'id = ?', whereArgs: <Object?>['baseline-phone'])).single['normalized_e164'], '+967777123456');
         expect((await database.rawQuery('SELECT COUNT(*) AS count FROM entity_tags')).single['count'], beforeTagCount);
@@ -279,7 +302,18 @@ void main() {
           onConfigure: (db) async => db.execute('PRAGMA foreign_keys = ON'),
           onUpgrade: DatabaseSchema.upgrade,
         );
-        expect((await database.rawQuery('SELECT COUNT(*) AS count FROM entities')).single['count'], afterSmallImports);
+        expect(
+          (await database.rawQuery('SELECT COUNT(*) AS count FROM entities')).single['count'],
+          afterSmallImports + 600,
+        );
+        expect(
+          (await database.rawQuery('SELECT COUNT(*) AS count FROM entities WHERE is_archived = 0')).single['count'],
+          afterSmallImports,
+        );
+        expect(
+          (await database.rawQuery('SELECT COUNT(*) AS count FROM entities WHERE is_archived = 1')).single['count'],
+          600,
+        );
         expect((await database.query('import_jobs', where: 'id = ?', whereArgs: <Object?>[job])).single['status'], 'rolled_back');
         // A real SQLCipher header check protects the proof from accidentally
         // using an unencrypted sqflite database.

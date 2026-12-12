@@ -709,18 +709,21 @@ class _HistoryTab extends ConsumerWidget {
     final ownership = ref.watch(ownershipHistoryProvider(contact.id));
     final identity = ref.watch(phoneIdentityHistoryProvider(contact.id));
     final trust = ref.watch(trustHistoryProvider(contact.id));
+    final classification = ref.watch(classificationHistoryForProvider(contact.id));
     if (events.hasError ||
         ownership.hasError ||
         identity.hasError ||
-        trust.hasError) {
+        trust.hasError ||
+        classification.hasError) {
       return Center(
-        child: Text('${events.error ?? ownership.error ?? identity.error ?? trust.error}'),
+        child: Text('${events.error ?? ownership.error ?? identity.error ?? trust.error ?? classification.error}'),
       );
     }
     if (!events.hasValue ||
         !ownership.hasValue ||
         !identity.hasValue ||
-        !trust.hasValue) {
+        !trust.hasValue ||
+        !classification.hasValue) {
       return const Center(child: CircularProgressIndicator());
     }
     final entries = <_HistoryEntry>[
@@ -762,6 +765,15 @@ class _HistoryTab extends ConsumerWidget {
                 if (row.notes.isNotEmpty) Text(row.notes),
               ],
             ),
+          ),
+        ),
+      for (final row in classification.value!)
+        _HistoryEntry(
+          _epochMs(row['changed_at_utc'] as String? ?? ''),
+          _HistoryTile(
+            icon: Icons.category_outlined,
+            title: '${row['action']} · ${row['category_name_snapshot']}',
+            subtitle: Text('${row['source']} · ${row['changed_at_utc']}'),
           ),
         ),
       for (final row in trust.value!)

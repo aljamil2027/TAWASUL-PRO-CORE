@@ -280,4 +280,3 @@ String _emailDomain(String email) {
   final at = email.lastIndexOf('@');
   return at < 0 || at == email.length - 1 ? '' : email.substring(at + 1);
 }
-

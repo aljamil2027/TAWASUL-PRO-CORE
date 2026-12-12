@@ -452,8 +452,9 @@ class SoftMergeRepository {
     ]) {
       final tagId = tag['tag_id'] as String? ?? '';
       if (tagId.isEmpty || !restoredLinks.add('${tag['entity_id']}:$tagId')) continue;
-      final exists = await transaction.query('tags', columns: <String>['id'],
-          where: 'id = ?', whereArgs: <Object?>[tagId], limit: 1);
+      final exists = (await transaction.query('tags', columns: <String>['id'],
+          where: 'id = ?', whereArgs: <Object?>[tagId], limit: 1) as List)
+          .cast<Map<String, Object?>>();
       if (exists.isEmpty) {
         skipped.add(MergeSkippedItem(type: 'tag', id: tagId));
         continue;

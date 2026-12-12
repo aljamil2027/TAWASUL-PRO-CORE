@@ -128,7 +128,9 @@ final categoryAdoptionSummaryProvider = FutureProvider.autoDispose<Map<String, i
   );
   final values = <String, String>{for (final row in rows) row['key'] as String: row['value'] as String};
   if (values['sprint3a_categories_seeded_v1'] != '1' ||
-      values['sprint3a_adoption_summary_acked'] != '0') return null;
+      values['sprint3a_adoption_summary_acked'] != '0') {
+    return null;
+  }
   return <String, int>{
     'adopted': int.tryParse(values['sprint3a_adopted_count'] ?? '') ?? 0,
     'added': int.tryParse(values['sprint3a_added_count'] ?? '') ?? 0,

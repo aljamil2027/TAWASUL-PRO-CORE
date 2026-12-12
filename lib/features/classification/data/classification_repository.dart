@@ -1,7 +1,7 @@
 import 'package:sqflite_sqlcipher/sqflite.dart';
 
-import '../../../core/identity/uuid_value.dart';
 import '../../../core/identity/tag_slugger.dart';
+import '../../../core/identity/uuid_value.dart';
 import '../../../core/storage/database_schema.dart';
 import '../../../core/storage/search_index_sync.dart';
 import '../../../core/text/arabic_text_normalizer.dart';
@@ -223,6 +223,7 @@ ORDER BY e.display_name COLLATE NOCASE ASC
     return args;
   }
 
+  @override
   Future<List<String>> matchingEntityIds(WorkshopFilter filter) async {
     final where = <String>['e.is_archived = 0', 'e.merged_into_entity_id IS NULL'];
     final args = await _filterWhere(filter, where);
@@ -232,6 +233,7 @@ ORDER BY e.display_name COLLATE NOCASE ASC
     return rows.map((row) => row['id'] as String).toList(growable: false);
   }
 
+  @override
   Stream<List<String>> matchingEntityIdChunks(WorkshopFilter filter, {int chunkSize = 400}) async* {
     if (chunkSize < 1 || chunkSize > 900) throw ArgumentError.value(chunkSize, 'chunkSize');
     String cursor = '';
@@ -252,6 +254,7 @@ ORDER BY e.display_name COLLATE NOCASE ASC
     }
   }
 
+  @override
   Future<int> countMatching(WorkshopFilter filter) async {
     final where = <String>['e.is_archived = 0', 'e.merged_into_entity_id IS NULL'];
     final args = await _filterWhere(filter, where);
@@ -261,6 +264,7 @@ ORDER BY e.display_name COLLATE NOCASE ASC
     return rows.first['n'] as int? ?? 0;
   }
 
+  @override
   Future<int> applyBatchToFilter({
     required WorkshopFilter filter,
     required ClassificationAction action,
@@ -291,6 +295,7 @@ ORDER BY e.display_name COLLATE NOCASE ASC
     return changed;
   }
 
+  @override
   Future<int> archiveMatchingFilter(WorkshopFilter filter) async {
     var archived = 0;
     String cursor = '';
@@ -311,6 +316,7 @@ ORDER BY e.display_name COLLATE NOCASE ASC
     return archived;
   }
 
+  @override
   Future<int> archiveEntityIds(Iterable<String> entityIds) async {
     var archived = 0;
     for (final chunk in ImportSqlLimits.chunkValues(entityIds.toSet().toList(growable: false))) {
@@ -328,6 +334,7 @@ ORDER BY e.display_name COLLATE NOCASE ASC
     return archived;
   }
 
+  @override
   Future<List<Map<String, Object?>>> recentClassificationHistory({int limit = 100}) =>
       database.rawQuery('''
 SELECT h.* FROM classification_history h
@@ -464,6 +471,7 @@ WHERE et.entity_id IN ($activePlaceholders)
     );
   }
 
+  @override
   Future<String> createCategory(String name) async {
     final value = name.trim();
     final normalized = ArabicTextNormalizer.normalizeForComparison(value);
@@ -491,6 +499,7 @@ WHERE et.entity_id IN ($activePlaceholders)
     return id;
   }
 
+  @override
   Future<void> renameCategory(String categoryId, String name) async {
     final value = name.trim();
     final normalized = ArabicTextNormalizer.normalizeForComparison(value);
@@ -524,6 +533,7 @@ ORDER BY e.id
     });
   }
 
+  @override
   Future<int> deleteCategory(String categoryId) async {
     var contactsChanged = 0;
     await database.transaction<void>((transaction) async {
@@ -570,6 +580,7 @@ WHERE et.tag_id = ? ORDER BY e.id
     return contactsChanged;
   }
 
+  @override
   Future<List<Map<String, Object?>>> classificationHistoryFor(String entityId) async {
     final entities = await database.query('entities', columns: <String>['id', 'merged_into_entity_id']);
     final parentById = <String, String>{};

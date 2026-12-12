@@ -1,7 +1,7 @@
 import 'package:sqflite_sqlcipher/sqflite.dart';
 
-import '../identity/uuid_value.dart';
 import '../identity/tag_slugger.dart';
+import '../identity/uuid_value.dart';
 import '../phone/phone_number_normalizer.dart';
 import '../text/arabic_text_normalizer.dart';
 
@@ -796,12 +796,14 @@ END
     final columns = (await database.rawQuery('PRAGMA table_info(tags)') as List)
         .cast<Map<String, Object?>>();
     final names = columns.map((column) => column['name'] as String? ?? '').toSet();
-    if (!names.contains('sort_order')) {
+    // Older physical databases may not have the identity schema's tags table
+    // yet. The hybrid-schema migration creates it later in the same upgrade.
+    if (names.isNotEmpty && !names.contains('sort_order')) {
       await database.execute(
         'ALTER TABLE tags ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0',
       );
     }
-    if (!names.contains('updated_at_utc')) {
+    if (names.isNotEmpty && !names.contains('updated_at_utc')) {
       await database.execute('ALTER TABLE tags ADD COLUMN updated_at_utc TEXT');
     }
     for (final sql in <String>[
@@ -1202,8 +1204,10 @@ SELECT (SELECT COUNT(*) FROM entities) AS entity_count,
     if ((row['entity_count'] as int? ?? 0) > 0 || (row['tag_count'] as int? ?? 0) > 0) {
       await createBackup();
     }
-    return database.transaction<Map<String, int>>((transaction) async =>
-        adoptSprint3ACategories(transaction));
+    final result = await database.transaction(
+      (dynamic transaction) async => adoptSprint3ACategories(transaction),
+    );
+    return Map<String, int>.from(result as Map);
   }
 
   /// One-time, in-place adoption of the Sprint 3A category taxonomy.

@@ -103,6 +103,7 @@ void main() {
           contactDetailProvider('entity-1').overrideWith((ref) async => contact),
           trustHistoryProvider('entity-1').overrideWith((ref) async => const []),
           phoneIdentityHistoryProvider('entity-1').overrideWith((ref) async => const []),
+          classificationHistoryForProvider('entity-1').overrideWith((ref) async => const []),
         ],
         child: const TawasulApp(),
       ),
