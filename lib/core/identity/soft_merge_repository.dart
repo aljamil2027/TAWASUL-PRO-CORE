@@ -34,6 +34,8 @@ class MergeRestoreResult {
   final String mergeId;
   final List<MergeSkippedItem> skipped;
 
+  List<MergeSkippedItem> get skippedItems => skipped;
+
   const MergeRestoreResult({required this.mergeId, required this.skipped});
 
   Map<String, Object?> get nonPiiSummary => <String, Object?>{
@@ -249,8 +251,9 @@ class SoftMergeRepository {
     return mergeId;
   }
 
-  Future<void> undoMerge(String mergeId) async {
+  Future<MergeRestoreResult> undoMerge(String mergeId) async {
     final now = _now();
+    final skipped = <MergeSkippedItem>[];
     await database.transaction<void>((transaction) async {
       final mergeRows = await transaction.query(
         'contact_merge_history',
@@ -269,14 +272,21 @@ class SoftMergeRepository {
         throw MergeUndoConflict(mergeId: mergeId, expectedRevision: expected, actualRevision: actual);
       }
       final snapshot = jsonDecode(merge['snapshot_json'] as String) as Map<String, dynamic>;
-      await _restoreSnapshot(transaction, snapshot, survivorId, absorbedId, now);
+      skipped.addAll(await _restoreSnapshot(transaction, snapshot, survivorId, absorbedId, now));
       await transaction.update('contact_merge_history', <String, Object?>{
         'undone_at_utc': now,
-        'restore_summary_json': jsonEncode(const <String, Object?>{'mode': 'full', 'skippedCount': 0}),
+        'restore_summary_json': jsonEncode(<String, Object?>{
+          'mode': 'full', 'skippedCount': skipped.length,
+          'skipped': skipped.map((item) => item.toJson()).toList(growable: false),
+        }),
       }, where: 'merge_id = ?', whereArgs: <Object?>[mergeId]);
       await _insertMergeEvent(transaction, survivorId, absorbedId, now, 'contact_merge_undone');
       await SearchIndexSynchronizer.refresh(transaction, <String>[survivorId, absorbedId]);
     });
+    return MergeRestoreResult(
+      mergeId: mergeId,
+      skipped: List<MergeSkippedItem>.unmodifiable(skipped),
+    );
   }
 
   /// Conflict-tolerant path: the survivor is not reverted. An absorbed alias or
@@ -347,11 +357,11 @@ class SoftMergeRepository {
       for (final record in _mapList(snapshot['mergedTags'])) {
         if (record['survivorHadTagBefore'] == true) continue;
         final tagId = record['tagId'] as String;
-        final tag = await transaction.query('tags', columns: <String>['name'],
+        final tag = await transaction.query('tags', columns: <String>['id'],
             where: 'id = ?', whereArgs: <Object?>[tagId], limit: 1);
         final survivorLink = await transaction.query('entity_tags',
             where: 'entity_id = ? AND tag_id = ?', whereArgs: <Object?>[survivorId, tagId], limit: 1);
-        if (tag.isEmpty || survivorLink.isEmpty || tag.single['name'] != record['value']) {
+        if (tag.isEmpty || survivorLink.isEmpty) {
           skipped.add(MergeSkippedItem(type: 'tag', id: tagId));
           continue;
         }
@@ -392,22 +402,36 @@ class SoftMergeRepository {
 
   Future<List<String>> historyEntityIds(String survivorId) async {
     final rows = await database.query(
-      'contact_merge_history',
-      columns: <String>['absorbed_entity_id'],
-      where: 'survivor_entity_id = ? AND undone_at_utc IS NULL',
-      whereArgs: <Object?>[survivorId],
-      orderBy: 'merged_at_utc ASC',
+      'entities',
+      columns: <String>['id', 'merged_into_entity_id'],
     );
-    return <String>[survivorId, ...rows.map((row) => row['absorbed_entity_id'] as String)];
+    final childrenByParent = <String, List<String>>{};
+    for (final row in rows) {
+      final id = row['id'] as String?;
+      final parent = row['merged_into_entity_id'] as String?;
+      if (id != null && parent != null && parent.isNotEmpty) {
+        childrenByParent.putIfAbsent(parent, () => <String>[]).add(id);
+      }
+    }
+    final visited = <String>{survivorId};
+    final pending = <String>[survivorId];
+    while (pending.isNotEmpty) {
+      final parent = pending.removeLast();
+      for (final child in childrenByParent[parent] ?? const <String>[]) {
+        if (visited.add(child)) pending.add(child);
+      }
+    }
+    return visited.toList(growable: false);
   }
 
-  Future<void> _restoreSnapshot(
+  Future<List<MergeSkippedItem>> _restoreSnapshot(
     dynamic transaction,
     Map<String, dynamic> snapshot,
     String survivorId,
     String absorbedId,
     String now,
   ) async {
+    final skipped = <MergeSkippedItem>[];
     for (final phone in _mapList(snapshot['phones'])) {
       await _updateRow(transaction, 'entity_phones', phone);
     }
@@ -421,10 +445,19 @@ class SoftMergeRepository {
     }
     await transaction.delete('entity_tags',
         where: 'entity_id IN (?, ?)', whereArgs: <Object?>[survivorId, absorbedId]);
+    final restoredLinks = <String>{};
     for (final tag in <Map<String, Object?>>[
       ..._mapList(snapshot['survivorTags']),
       ..._mapList(snapshot['absorbedTags']),
     ]) {
+      final tagId = tag['tag_id'] as String? ?? '';
+      if (tagId.isEmpty || !restoredLinks.add('${tag['entity_id']}:$tagId')) continue;
+      final exists = await transaction.query('tags', columns: <String>['id'],
+          where: 'id = ?', whereArgs: <Object?>[tagId], limit: 1);
+      if (exists.isEmpty) {
+        skipped.add(MergeSkippedItem(type: 'tag', id: tagId));
+        continue;
+      }
       await transaction.insert('entity_tags', tag, conflictAlgorithm: ConflictAlgorithm.ignore);
     }
     final survivorSnapshot = Map<String, Object?>.from(snapshot['survivor'] as Map);
@@ -436,6 +469,7 @@ class SoftMergeRepository {
     absorbedSnapshot['updated_at_utc'] = now;
     await _updateRow(transaction, 'entities', survivorSnapshot);
     await _updateRow(transaction, 'entities', absorbedSnapshot);
+    return skipped;
   }
 
   Future<void> _insertMergeEvent(

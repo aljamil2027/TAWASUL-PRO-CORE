@@ -4,6 +4,7 @@ import 'package:sqflite_sqlcipher/sqflite.dart';
 
 import '../../../core/identity/identity_models.dart';
 import '../../../core/identity/uuid_value.dart';
+import '../../../core/identity/tag_slugger.dart';
 import '../../../core/text/arabic_text_normalizer.dart';
 import '../../triage/domain/triage_models.dart';
 import '../domain/import_models.dart';
@@ -297,6 +298,13 @@ class ImportRepository {
         // the transaction, but entities, profiles, phones, history, journal,
         // and duplicate-resolution writes all travel in this one Batch.
         final batch = transaction.batch();
+        final tagRows = (await transaction.query('tags') as List).cast<Map<String, Object?>>();
+        final tagCache = <String, Map<String, Object?>>{};
+        for (final tag in tagRows) {
+          final key = ArabicTextNormalizer.normalizeForComparison(tag['name'] as String? ?? '');
+          if (key.isNotEmpty) tagCache.putIfAbsent(key, () => tag);
+        }
+        final occupiedTagSlugs = tagRows.map((tag) => tag['slug'] as String? ?? '').toSet();
         final newEntities = <_QueuedImportEntity>[];
         final journals = <_QueuedImportJournal>[];
         final mergeEntityIds = chunk
@@ -342,6 +350,8 @@ class ImportRepository {
                 existingEntityId,
                 candidate.row,
                 projectedSnapshot,
+                tagCache,
+                occupiedTagSlugs,
               );
               journals.add(
                 _QueuedImportJournal(
@@ -371,6 +381,8 @@ class ImportRepository {
                 existingEntityId,
                 candidate.row,
                 projectedSnapshot,
+                tagCache,
+                occupiedTagSlugs,
               );
               journals.add(
                 _QueuedImportJournal(
@@ -402,7 +414,7 @@ class ImportRepository {
               throw StateError('لا يمكن اعتماد عنصر ما زال قيد المراجعة.');
           }
         }
-        _queueNewEntityRows(batch, newEntities);
+        _queueNewEntityRows(batch, newEntities, tagCache, occupiedTagSlugs);
         for (final journal in journals) {
           _queueJournalItem(
             batch,
@@ -560,38 +572,34 @@ class ImportRepository {
       final end = (start + chunkSize) > pendingItems.length ? pendingItems.length : start + chunkSize;
       final chunk = pendingItems.sublist(start, end);
       await database.transaction<void>((transaction) async {
-        await _setRollbackOverride(transaction, true);
-        try {
-          final entityIds = chunk.map((item) => item['entity_id'] as String).toList(growable: false);
-          final itemIds = chunk.map((item) => item['id'] as String).toList(growable: false);
-          final itemPlaceholders = List<String>.filled(itemIds.length, '?').join(', ');
-          final batch = transaction.batch();
-          _queueRollbackEntityDeletes(
-            batch,
-            entityIds,
-            hasFts5: hasFts5,
-            hasSearchIndex: hasSearchIndex,
-          );
-          batch.update(
-            'import_job_items',
-            <String, Object?>{
-              'rollback_state': 'processed',
-              'rollback_processed_at_utc': _nowUtc(),
-            },
-            where: 'id IN ($itemPlaceholders) AND rollback_state <> ?',
-            whereArgs: <Object?>[...itemIds, 'processed'],
-          );
-          await batch.commit(noResult: true);
-        } finally {
-          await _setRollbackOverride(transaction, false);
-        }
+        final entityIds = chunk.map((item) => item['entity_id'] as String).toList(growable: false);
+        final itemIds = chunk.map((item) => item['id'] as String).toList(growable: false);
+        final itemPlaceholders = List<String>.filled(itemIds.length, '?').join(', ');
+        final batch = transaction.batch();
+        _queueArchiveImportedEntities(batch, entityIds);
+        _queueRollbackSearchSync(
+          batch,
+          entityIds,
+          hasFts5: hasFts5,
+          hasSearchIndex: hasSearchIndex,
+        );
+        batch.update(
+          'import_job_items',
+          <String, Object?>{
+            'rollback_state': 'processed',
+            'rollback_processed_at_utc': _nowUtc(),
+          },
+          where: 'id IN ($itemPlaceholders) AND rollback_state <> ?',
+          whereArgs: <Object?>[...itemIds, 'processed'],
+        );
+        await batch.commit(noResult: true);
       });
       processed += chunk.length;
       onProgress?.call(
         ImportProgress(
           processed: processed,
           total: allItems.length,
-          phase: 'حذف السجلات الجديدة $processed من ${allItems.length}',
+          phase: 'أرشفة السجلات الجديدة $processed من ${allItems.length}',
         ),
       );
     }
@@ -632,52 +640,42 @@ class ImportRepository {
       final end = (start + chunkSize) > pendingItems.length ? pendingItems.length : start + chunkSize;
       final chunk = pendingItems.sublist(start, end);
       await database.transaction<void>((transaction) async {
-        await _setRollbackOverride(transaction, true);
-        try {
-          final batch = transaction.batch();
-          final insertedIds = <String>[];
-          final restoredIds = <String>[];
-          for (final item in chunk) {
-            final action = ImportActionWire.fromWire(item['action'] as String?);
-            final entityId = item['entity_id'] as String?;
-            if (action == ImportAction.inserted && entityId != null) {
-              insertedIds.add(entityId);
-            } else if (action == ImportAction.merged && entityId != null && !restoredEntities.contains(entityId)) {
-              final snapshot = firstSnapshotByEntity[entityId];
-              if (snapshot != null) {
-                _queueRestoreEntitySnapshot(batch, snapshot);
-                restoredEntities.add(entityId);
-                restoredIds.add(entityId);
-              }
+        final batch = transaction.batch();
+        final insertedIds = <String>[];
+        final restoredIds = <String>[];
+        for (final item in chunk) {
+          final action = ImportActionWire.fromWire(item['action'] as String?);
+          final entityId = item['entity_id'] as String?;
+          if (action == ImportAction.inserted && entityId != null) {
+            insertedIds.add(entityId);
+          } else if (action == ImportAction.merged && entityId != null && !restoredEntities.contains(entityId)) {
+            final snapshot = firstSnapshotByEntity[entityId];
+            if (snapshot != null) {
+              _queueRestoreEntitySnapshot(batch, snapshot);
+              restoredEntities.add(entityId);
+              restoredIds.add(entityId);
             }
           }
-          _queueRollbackEntityDeletes(
-            batch,
-            insertedIds,
-            hasFts5: hasFts5,
-            hasSearchIndex: hasSearchIndex,
-          );
-          _queueRollbackSearchSync(
-            batch,
-            restoredIds,
-            hasFts5: hasFts5,
-            hasSearchIndex: hasSearchIndex,
-          );
-          final itemIds = chunk.map((item) => item['id'] as String).toList(growable: false);
-          final itemPlaceholders = List<String>.filled(itemIds.length, '?').join(', ');
-          batch.update(
-            'import_job_items',
-            <String, Object?>{
-              'rollback_state': 'processed',
-              'rollback_processed_at_utc': _nowUtc(),
-            },
-            where: 'id IN ($itemPlaceholders) AND rollback_state <> ?',
-            whereArgs: <Object?>[...itemIds, 'processed'],
-          );
-          await batch.commit(noResult: true);
-        } finally {
-          await _setRollbackOverride(transaction, false);
         }
+        _queueArchiveImportedEntities(batch, insertedIds);
+        _queueRollbackSearchSync(
+          batch,
+          <String>[...insertedIds, ...restoredIds],
+          hasFts5: hasFts5,
+          hasSearchIndex: hasSearchIndex,
+        );
+        final itemIds = chunk.map((item) => item['id'] as String).toList(growable: false);
+        final itemPlaceholders = List<String>.filled(itemIds.length, '?').join(', ');
+        batch.update(
+          'import_job_items',
+          <String, Object?>{
+            'rollback_state': 'processed',
+            'rollback_processed_at_utc': _nowUtc(),
+          },
+          where: 'id IN ($itemPlaceholders) AND rollback_state <> ?',
+          whereArgs: <Object?>[...itemIds, 'processed'],
+        );
+        await batch.commit(noResult: true);
       });
       processed += chunk.length;
       onProgress?.call(
@@ -693,36 +691,15 @@ class ImportRepository {
     });
   }
 
-  void _queueRollbackEntityDeletes(
-    Batch batch,
-    List<String> entityIds, {
-    required bool hasFts5,
-    required bool hasSearchIndex,
-  }) {
-    if (entityIds.isEmpty) {
-      return;
-    }
-    // Delete children explicitly with set-based statements before deleting
-    // entities. This keeps rollback fast and avoids asking SQLCipher to run a
-    // cascade trigger for every parent row in a 500-row chunk.
-    for (final idsChunk in ImportSqlLimits.chunkValues(entityIds)) {
-      final placeholders = List<String>.filled(idsChunk.length, '?').join(', ');
-      if (hasFts5) {
-        batch.delete('entities_fts', where: 'entity_id IN ($placeholders)', whereArgs: idsChunk);
-      } else if (hasSearchIndex) {
-        batch.delete('entities_search_index', where: 'entity_id IN ($placeholders)', whereArgs: idsChunk);
-      }
-      for (final table in <String>[
-        'timeline_events',
-        'phone_ownership_history',
-        'entity_life_domains',
-        'entity_tags',
-        'entity_phones',
-        'person_profiles',
-      ]) {
-        batch.delete(table, where: 'entity_id IN ($placeholders)', whereArgs: idsChunk);
-      }
-      batch.delete('entities', where: 'id IN ($placeholders)', whereArgs: idsChunk);
+  void _queueArchiveImportedEntities(Batch batch, List<String> entityIds) {
+    final ids = entityIds.toSet().toList(growable: false);
+    for (final chunk in ImportSqlLimits.chunkValues(ids)) {
+      final placeholders = List<String>.filled(chunk.length, '?').join(', ');
+      batch.rawUpdate(
+        'UPDATE entities SET is_archived = 1, revision = revision + 1, updated_at_utc = ? '
+        'WHERE id IN ($placeholders) AND is_archived = 0 AND merged_into_entity_id IS NULL',
+        <Object?>[_nowUtc(), ...chunk],
+      );
     }
   }
 
@@ -797,60 +774,61 @@ WHERE e.id IN ($placeholders)
   void _queueRestoreEntitySnapshot(Batch batch, Map<String, Object?> snapshot) {
     final tablesRaw = snapshot['tables'];
     final entityId = snapshot['entityId'] as String?;
-    if (tablesRaw is! Map || entityId == null) {
-      return;
-    }
-    final placeholders = List<String>.filled(1, '?').join(', ');
-    for (final table in <String>[
-      'timeline_events',
-      'phone_ownership_history',
-      'entity_life_domains',
-      'entity_tags',
-      'entity_phones',
-      'person_profiles',
-    ]) {
-      batch.delete(table, where: 'entity_id IN ($placeholders)', whereArgs: <Object?>[entityId]);
-    }
-    batch.delete('entities', where: 'id IN ($placeholders)', whereArgs: <Object?>[entityId]);
+    if (tablesRaw is! Map || entityId == null) return;
 
     final tables = <String, Object?>{};
-    tablesRaw.forEach((key, value) {
-      tables[key.toString()] = value;
-    });
+    tablesRaw.forEach((key, value) => tables[key.toString()] = value);
+    final entityRows = tables['entities'];
+    if (entityRows is List && entityRows.isNotEmpty && entityRows.first is Map) {
+      final entity = <String, Object?>{};
+      (entityRows.first as Map).forEach((key, value) => entity[key.toString()] = value);
+      entity.remove('id');
+      entity.remove('revision');
+      entity.remove('updated_at_utc');
+      entity['trust_level'] = migrateLegacyTrustLevelValue(entity['trust_level']);
+      batch.update('entities', entity, where: 'id = ?', whereArgs: <Object?>[entityId]);
+      batch.rawUpdate(
+        'UPDATE entities SET revision = revision + 1, updated_at_utc = ? WHERE id = ?',
+        <Object?>[_nowUtc(), entityId],
+      );
+    }
+
+    for (final table in <String>['entity_life_domains', 'entity_tags', 'person_profiles']) {
+      batch.delete(table, where: 'entity_id = ?', whereArgs: <Object?>[entityId]);
+    }
+    // Phone rows are lifecycle records, not disposable children. Archive any
+    // import-added numbers, then restore the snapshot rows in place by ID.
+    batch.rawUpdate(
+      "UPDATE entity_phones SET is_active = 0, status = 'archived', revision = revision + 1, updated_at_utc = ? WHERE entity_id = ?",
+      <Object?>[_nowUtc(), entityId],
+    );
+
     for (final table in <String>[
-      'entities',
       'person_profiles',
       'entity_phones',
       'entity_tags',
       'entity_life_domains',
-      'phone_ownership_history',
-      'timeline_events',
     ]) {
       final rawRows = tables[table];
-      if (rawRows is! List) {
-        continue;
-      }
+      if (rawRows is! List) continue;
       for (final rawRow in rawRows) {
-        if (rawRow is! Map) {
-          continue;
-        }
+        if (rawRow is! Map) continue;
         final row = <String, Object?>{};
-        rawRow.forEach((key, value) {
-          row[key.toString()] = value;
-        });
-        if (table == 'entities') {
-          // Snapshots captured before the Sprint 1 upgrade carry legacy trust
-          // values; remap them so a rollback restore can never violate the
-          // widened eight-state CHECK constraint.
-          row['trust_level'] = migrateLegacyTrustLevelValue(row['trust_level']);
+        rawRow.forEach((key, value) => row[key.toString()] = value);
+        if (table == 'entity_phones') {
+          // Keep row identity, append-only ownership history, and a monotonic
+          // revision while restoring the pre-import phone state.
+          final oldRevision = row['revision'] as int? ?? 1;
+          row['revision'] = oldRevision + 1;
+          row['updated_at_utc'] = _nowUtc();
+          batch.insert('entity_phones', row, conflictAlgorithm: ConflictAlgorithm.replace);
+        } else {
+          batch.insert(table, row, conflictAlgorithm: ConflictAlgorithm.replace);
         }
-        batch.insert(
-          table,
-          row,
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
       }
     }
+    // Timeline and ownership history are append-only audit records: rollback
+    // never rewrites, replaces, or deletes them.
   }
 
   Future<void> _finishRollback(
@@ -881,11 +859,9 @@ WHERE e.id IN ($placeholders)
       where: 'id = ?',
       whereArgs: <Object?>[jobId],
     );
-    // timeline_events has an entity foreign key. Prefer an entity restored
-    // from a merge snapshot, then use an unrelated surviving entity for an
-    // imported-only job. This keeps the rollback visible in the timeline
-    // without fabricating an entity or violating the FK when every row in
-    // an otherwise empty database is removed.
+    // timeline_events has an entity foreign key. Prefer an active entity from
+    // the journal, then use an unrelated surviving entity. Imported records
+    // remain archived rather than being hard-deleted, preserving their audit trail.
     if (auditEntity != null) {
       batch.insert('timeline_events', <String, Object?>{
         'id': UuidValue.v4(),
@@ -953,7 +929,12 @@ WHERE e.id IN ($placeholders)
     );
   }
 
-  void _queueNewEntityRows(Batch batch, List<_QueuedImportEntity> entities) {
+  void _queueNewEntityRows(
+    Batch batch,
+    List<_QueuedImportEntity> entities,
+    Map<String, Map<String, Object?>> tagCache,
+    Set<String> occupiedTagSlugs,
+  ) {
     _queueMultiRowInsert(
       batch,
       'entities',
@@ -995,7 +976,7 @@ WHERE e.id IN ($placeholders)
       entities.expand((item) => item.phones).toList(growable: false),
     );
     for (final item in entities) {
-      _queueTagLinks(batch, item.id, item.tagNames);
+      _queueTagLinks(batch, item.id, item.tagNames, tagCache, occupiedTagSlugs);
     }
   }
 
@@ -1171,6 +1152,8 @@ WHERE ji.job_id = ? AND ji.action IN (?, ?)
     String entityId,
     ImportContactRow row,
     Map<String, Object?> projectedSnapshot,
+    Map<String, Map<String, Object?>> tagCache,
+    Set<String> occupiedTagSlugs,
   ) {
     final tables = _mutableSnapshotTables(projectedSnapshot);
     final entityRows = tables['entities'] ?? <Map<String, Object?>>[];
@@ -1265,7 +1248,7 @@ WHERE ji.job_id = ? AND ji.action IN (?, ?)
       ],
       missing,
     );
-    _queueTagLinks(batch, entityId, row.tags);
+    _queueTagLinks(batch, entityId, row.tags, tagCache, occupiedTagSlugs);
     if (shouldUpdateName && oldName != incomingName) {
       final history = <String, Object?>{
         'id': UuidValue.v4(),
@@ -1286,25 +1269,35 @@ WHERE ji.job_id = ? AND ji.action IN (?, ?)
     // one FK-safe import summary event after every chunk has completed.
   }
 
-  void _queueTagLinks(Batch batch, String entityId, List<String> names) {
-    for (final name in names.map((item) => item.trim()).where((item) => item.isNotEmpty).toSet()) {
-      final tagId = UuidValue.stable('import-tag-$name');
+  void _queueTagLinks(
+    Batch batch,
+    String entityId,
+    List<String> names,
+    Map<String, Map<String, Object?>> tagCache,
+    Set<String> occupiedTagSlugs,
+  ) {
+    final seen = <String>{};
+    for (final rawName in names) {
+      final name = rawName.trim();
+      final normalized = ArabicTextNormalizer.normalizeForComparison(name);
+      if (normalized.isEmpty || !seen.add(normalized)) continue;
+      var tag = tagCache[normalized];
+      if (tag == null) {
+        final id = UuidValue.stable('import-tag-$normalized');
+        final slug = TagSlugger.create(name, occupiedTagSlugs);
+        occupiedTagSlugs.add(slug);
+        tag = <String, Object?>{'id': id, 'name': name, 'slug': slug};
+        tagCache[normalized] = tag;
+        batch.rawInsert(
+          'INSERT OR IGNORE INTO tags '
+          '(id, name, slug, color_hex, icon_key, is_system, created_at_utc, updated_at_utc) '
+          'VALUES (?, ?, ?, ?, ?, 0, ?, ?)',
+          <Object?>[id, name, slug, '#0D7A6F', 'label', _nowUtc(), _nowUtc()],
+        );
+      }
       batch.rawInsert(
-        'INSERT OR IGNORE INTO tags '
-        '(id, name, slug, color_hex, icon_key, is_system, created_at_utc) '
-        'VALUES (?, ?, ?, ?, ?, 0, ?)',
-        <Object?>[
-          tagId,
-          name,
-          'import-$tagId',
-          '#0D7A6F',
-          'label',
-          _nowUtc(),
-        ],
-      );
-      batch.rawInsert(
-        'INSERT OR IGNORE INTO entity_tags (entity_id, tag_id) SELECT ?, id FROM tags WHERE name = ?',
-        <Object?>[entityId, name],
+        'INSERT OR IGNORE INTO entity_tags (entity_id, tag_id) VALUES (?, ?)',
+        <Object?>[entityId, tag['id']],
       );
     }
   }
@@ -1314,6 +1307,8 @@ WHERE ji.job_id = ? AND ji.action IN (?, ?)
     String entityId,
     ImportContactRow row,
     Map<String, Object?> projectedSnapshot,
+    Map<String, Map<String, Object?>> tagCache,
+    Set<String> occupiedTagSlugs,
   ) {
     final tables = _mutableSnapshotTables(projectedSnapshot);
     final entityRows = tables['entities'] ?? <Map<String, Object?>>[];
@@ -1417,7 +1412,7 @@ WHERE ji.job_id = ? AND ji.action IN (?, ?)
 
     batch.delete('entity_tags', where: 'entity_id = ?', whereArgs: <Object?>[entityId]);
     tables.putIfAbsent('entity_tags', () => <Map<String, Object?>>[]).clear();
-    _queueTagLinks(batch, entityId, row.tags);
+    _queueTagLinks(batch, entityId, row.tags, tagCache, occupiedTagSlugs);
   }
 
   Future<Map<String, Map<String, Object?>>> _loadEntitySnapshots(
@@ -1519,18 +1514,6 @@ WHERE ji.job_id = ? AND ji.action IN (?, ?)
     return tables;
   }
 
-  Future<void> _setRollbackOverride(dynamic executor, bool enabled) async {
-    await executor.insert(
-      'app_settings',
-      <String, Object?>{
-        'key': 'allow_append_only_rollback',
-        'value': enabled ? '1' : '0',
-        'updated_at_utc': _nowUtc(),
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
-  }
-
   Future<void> _removeOrphanedSearchRows(dynamic executor) async {
     if (await _hasTable(executor, 'entities_fts')) {
       await executor.delete(
@@ -1558,9 +1541,8 @@ WHERE ji.job_id = ? AND ji.action IN (?, ?)
     dynamic executor,
     List<Map<String, Object?>> items,
   ) async {
-    // Prefer a surviving entity from the journal, but do it in bounded IN
-    // queries. Probing 5,000 deleted IDs one by one would recreate the exact
-    // method-channel latency this import path is designed to remove.
+    // Prefer an active entity from the journal, but do it in bounded IN
+    // queries so large jobs do not recreate per-ID method-channel latency.
     final candidateIds = items
         .map((item) => item['entity_id'] as String?)
         .whereType<String>()

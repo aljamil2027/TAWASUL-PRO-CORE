@@ -45,6 +45,7 @@ void main() {
         onUpgrade: DatabaseSchema.upgrade,
       ),
     );
+    await DatabaseSchema.prepareAndAdoptSprint3ACategories(database, createBackup: () async {});
     final batch = database.batch();
     for (var index = 0; index < 12; index++) {
       batch.insert('entities', <String, Object?>{
@@ -73,6 +74,24 @@ void main() {
       });
     }
     await batch.commit(noResult: true);
+    await database.transaction<void>((transaction) async {
+      await DatabaseSchema.ensureSprint3ARuleSchema(transaction);
+      await transaction.insert('contact_trust_history', <String, Object?>{
+        'id': 'trust-audit-proof', 'entity_id': 'entity-0', 'old_level': 'unknown',
+        'new_level': 'trusted', 'changed_at': '2026-12-01T08:00:00.000Z',
+        'reason': '', 'note': '', 'changed_by': 'test',
+      });
+      await transaction.insert('classification_history', <String, Object?>{
+        'id': 'classification-audit-proof', 'entity_id': 'entity-0',
+        'category_id': null, 'category_name_snapshot': 'اختبار',
+        'action': 'assigned', 'source': 'manual', 'rule_id': null,
+        'note': '', 'changed_at_utc': '2026-12-01T08:00:00.000Z',
+      });
+      await transaction.insert('classification_suggestion_dismissals', <String, Object?>{
+        'id': 'dismissal-proof', 'entity_id': 'entity-0', 'rule_id': 'synthetic-rule',
+        'target_category_id': 'synthetic-category', 'dismissed_at_utc': '2026-12-01T08:00:00.000Z',
+      });
+    });
     await database.close();
   });
 
@@ -145,6 +164,11 @@ void main() {
     final phones = (await restored.rawQuery('SELECT COUNT(*) AS c FROM entity_phones'))
         .single;
     expect(phones['c'], 12);
+    expect((await restored.rawQuery('SELECT COUNT(*) AS c FROM contact_trust_history')).single['c'], 1);
+    expect((await restored.rawQuery('SELECT COUNT(*) AS c FROM classification_history')).single['c'], 1);
+    expect((await restored.rawQuery('SELECT COUNT(*) AS c FROM classification_rules')).single['c'], greaterThan(0));
+    expect((await restored.rawQuery('SELECT COUNT(*) AS c FROM classification_suggestion_dismissals')).single['c'], 1);
+    print('SPRINT3A_BACKUP_RESTORE tables=classification_rules,classification_suggestion_dismissals,classification_history,contact_trust_history integrity=ok');
     await restored.close();
 
     // The service itself can open its own snapshot with the right key…

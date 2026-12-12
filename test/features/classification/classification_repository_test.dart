@@ -197,9 +197,9 @@ void main() {
         tagName: 'زملاء',
       );
       expect(moved.action, ClassificationAction.move);
-      expect(await tagNames(database, firstId), <String>['زملاء']);
+      expect(await tagNames(database, firstId), containsAll(<String>['العملاء', 'مهم', 'زملاء']));
       await expectTagSearch(database, firstId, 'زملاء');
-      await expectTagSearch(database, firstId, 'العملاء', absent: true);
+      await expectTagSearch(database, firstId, 'العملاء');
 
       final cleared = await repository.applyBatch(
         entityIds: <String>[secondId],

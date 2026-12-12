@@ -1,6 +1,7 @@
 import 'package:sqflite_sqlcipher/sqflite.dart';
 
 import '../identity/uuid_value.dart';
+import '../identity/tag_slugger.dart';
 import '../phone/phone_number_normalizer.dart';
 import '../text/arabic_text_normalizer.dart';
 
@@ -305,6 +306,41 @@ CREATE TABLE IF NOT EXISTS contact_trust_history (
   static const createContactTrustHistoryEntityIndexSql = '''
 CREATE INDEX IF NOT EXISTS idx_contact_trust_history_entity
 ON contact_trust_history(entity_id, changed_at DESC)
+''';
+
+  static const createClassificationHistorySql = '''
+CREATE TABLE IF NOT EXISTS classification_history (
+  id TEXT PRIMARY KEY,
+  entity_id TEXT NOT NULL,
+  category_id TEXT,
+  category_name_snapshot TEXT NOT NULL,
+  action TEXT NOT NULL CHECK (action IN ('assigned', 'removed', 'moved_in', 'moved_out', 'rule_accepted', 'category_deleted')),
+  source TEXT NOT NULL CHECK (source IN ('manual', 'bulk', 'rule_suggestion', 'import', 'system')),
+  rule_id TEXT,
+  note TEXT NOT NULL DEFAULT '',
+  changed_at_utc TEXT NOT NULL
+)
+''';
+
+  static const createClassificationHistoryEntityIndexSql = '''
+CREATE INDEX IF NOT EXISTS idx_classification_history_entity
+ON classification_history(entity_id, changed_at_utc DESC)
+''';
+
+  static const createClassificationHistoryAppendOnlyUpdateSql = '''
+CREATE TRIGGER IF NOT EXISTS prevent_classification_history_update
+BEFORE UPDATE ON classification_history
+BEGIN
+  SELECT RAISE(ABORT, 'classification_history is append-only');
+END
+''';
+
+  static const createClassificationHistoryAppendOnlyDeleteSql = '''
+CREATE TRIGGER IF NOT EXISTS prevent_classification_history_delete
+BEFORE DELETE ON classification_history
+BEGIN
+  SELECT RAISE(ABORT, 'classification_history is append-only');
+END
 ''';
 
   static const createTagsSql = '''
@@ -634,7 +670,7 @@ END
 
   static Future<void> create(Database database, int version) async {
     await database.execute(createSystemProbeSql);
-    await createHybridSchema(database);
+    await createHybridSchema(database, seedLegacyTags: false);
     await createImportSchema(database);
     await createWorkflowSchema(database);
     await ensureContactIntelligenceSchema(database);
@@ -648,7 +684,7 @@ END
     await database.execute(createContactIndexSql);
   }
 
-  static Future<void> createHybridSchema(dynamic database) async {
+  static Future<void> createHybridSchema(dynamic database, {bool seedLegacyTags = true}) async {
     for (final sql in <String>[
       createEntitiesSql,
       createPersonProfilesSql,
@@ -679,7 +715,8 @@ END
     ]) {
       await database.execute(sql);
     }
-    await seedTaxonomy(database);
+    await ensureSprint3AColumns(database);
+    await seedTaxonomy(database, seedLegacyTags: seedLegacyTags);
     await database.insert(
       'app_settings',
       <String, Object?>{
@@ -754,6 +791,113 @@ END
     await createWorkflowSchema(database);
   }
 
+  /// Sprint 3A additive category metadata and append-only audit schema.
+  static Future<void> ensureSprint3AColumns(dynamic database) async {
+    final columns = (await database.rawQuery('PRAGMA table_info(tags)') as List)
+        .cast<Map<String, Object?>>();
+    final names = columns.map((column) => column['name'] as String? ?? '').toSet();
+    if (!names.contains('sort_order')) {
+      await database.execute(
+        'ALTER TABLE tags ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    if (!names.contains('updated_at_utc')) {
+      await database.execute('ALTER TABLE tags ADD COLUMN updated_at_utc TEXT');
+    }
+    for (final sql in <String>[
+      createClassificationHistorySql,
+      createClassificationHistoryEntityIndexSql,
+      createClassificationHistoryAppendOnlyUpdateSql,
+      createClassificationHistoryAppendOnlyDeleteSql,
+    ]) {
+      await database.execute(sql);
+    }
+  }
+
+  static Future<void> ensureSprint3ARuleSchema(dynamic database) async {
+    await database.execute('''
+CREATE TABLE IF NOT EXISTS classification_rules (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  target_category_id TEXT NOT NULL,
+  is_enabled INTEGER NOT NULL DEFAULT 1 CHECK (is_enabled IN (0, 1)),
+  is_system_default INTEGER NOT NULL DEFAULT 0 CHECK (is_system_default IN (0, 1)),
+  priority INTEGER NOT NULL DEFAULT 0,
+  applies_to TEXT CHECK (applies_to IS NULL OR applies_to IN ('person', 'organization', 'place', 'project', 'other')),
+  match_field TEXT NOT NULL CHECK (match_field IN ('display_name', 'organization', 'job_title', 'city', 'email_domain', 'phone_syntax_class', 'phone_prefix', 'notes')),
+  match_operator TEXT NOT NULL CHECK (match_operator IN ('contains', 'starts_with', 'equals', 'honorific_match')),
+  match_pattern TEXT NOT NULL,
+  created_at_utc TEXT NOT NULL,
+  updated_at_utc TEXT NOT NULL
+)
+''');
+    await database.execute('''
+CREATE TABLE IF NOT EXISTS classification_suggestion_dismissals (
+  id TEXT PRIMARY KEY,
+  entity_id TEXT NOT NULL,
+  rule_id TEXT NOT NULL,
+  target_category_id TEXT NOT NULL,
+  dismissed_at_utc TEXT NOT NULL,
+  UNIQUE(entity_id, rule_id)
+)
+''');
+    await database.execute('''
+CREATE INDEX IF NOT EXISTS idx_classification_rules_enabled_priority
+ON classification_rules(is_enabled, priority DESC, id)
+''');
+    await database.execute('''
+CREATE INDEX IF NOT EXISTS idx_classification_dismissals_pair
+ON classification_suggestion_dismissals(entity_id, rule_id)
+''');
+
+    final marker = (await database.query('app_settings', columns: <String>['value'],
+      where: 'key = ?', whereArgs: <Object?>['sprint3a_rules_seeded_v1'], limit: 1) as List)
+        .cast<Map<String, Object?>>();
+    if (marker.isNotEmpty && marker.single['value'] == '1') return;
+    final categoryRows = (await database.query('tags', columns: <String>['id', 'slug']) as List)
+        .cast<Map<String, Object?>>();
+    final idBySlug = <String, String>{
+      for (final row in categoryRows) row['slug'] as String: row['id'] as String,
+    };
+    final now = _nowUtc();
+    final rules = <Map<String, Object?>>[];
+    void add(String name, String slug, String field, String matchOperator, String pattern, {String? appliesTo}) {
+      final categoryId = idBySlug[slug];
+      if (categoryId == null) return;
+      rules.add(<String, Object?>{
+        'id': UuidValue.stable('sprint3a-rule-$slug-$field-$pattern'),
+        'name': name,
+        'target_category_id': categoryId,
+        'is_enabled': 1,
+        'is_system_default': 1,
+        'priority': 0,
+        'applies_to': appliesTo,
+        'match_field': field,
+        'match_operator': matchOperator,
+        'match_pattern': pattern,
+        'created_at_utc': now,
+        'updated_at_utc': now,
+      });
+    }
+    add('أكواد الخدمة', 'service_numbers', 'phone_syntax_class', 'equals', 'ussdServiceCode');
+    for (final word in <String>['شركة', 'مؤسسة', 'متجر', 'صيدلية', 'مكتب']) {
+      add('جهة تجارية: $word', 'suppliers', 'display_name', 'contains', word);
+    }
+    for (final word in <String>['مستشفى', 'عيادة']) {
+      add('جهة صحية: $word', 'hospitals', 'display_name', 'contains', word);
+    }
+    add('جامعة في اسم الجهة', 'universities', 'organization', 'contains', 'جامعة', appliesTo: 'organization');
+    for (final word in <String>['أبي', 'أخي', 'عمي', 'خالي']) {
+      add('قرابة: $word', 'family', 'display_name', 'contains', word);
+    }
+    for (final rule in rules) {
+      await database.insert('classification_rules', rule, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+    await database.insert('app_settings', <String, Object?>{
+      'key': 'sprint3a_rules_seeded_v1', 'value': '1', 'updated_at_utc': now,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
   /// Additive Sprint 2 soft-merge schema. Call from the database create/upgrade
   /// transaction; existing tables and rows are never rebuilt or removed.
   static Future<void> ensureSoftMergeSchema(dynamic database) async {
@@ -787,6 +931,7 @@ ON entities(merged_into_entity_id)
   /// v0.3.1 database with thousands of records upgrades in place without
   /// losing a single row.
   static Future<void> ensureContactIntelligenceSchema(dynamic database) async {
+    await ensureSprint3AColumns(database);
     await _widenEntitiesTrustCheck(database);
     await _remapLegacyTrustLevels(database);
     for (final sql in <String>[
@@ -950,7 +1095,7 @@ WHERE phone_type = 'unknown' AND added_at IS NULL
     if (hasLegacyContacts && !hasEntities) {
       await _migrateLegacyV1InTransaction(database);
     } else {
-      await createHybridSchema(database);
+      await createHybridSchema(database, seedLegacyTags: false);
     }
     if (oldVersion < importSchemaVersion ||
         !await _hasTable(database, 'import_jobs')) {
@@ -1014,11 +1159,169 @@ ON entities_search_index(search_text)
     }
   }
 
+  static const sprint3ACategories = <Map<String, Object?>>[
+    <String, Object?>{'slug': 'family', 'name': 'العائلة', 'color_hex': '#0D7A6F', 'icon_key': 'family_restroom'},
+    <String, Object?>{'slug': 'relatives', 'name': 'الأقارب', 'color_hex': '#15803D', 'icon_key': 'groups'},
+    <String, Object?>{'slug': 'in_laws', 'name': 'الأنساب', 'color_hex': '#0F766E', 'icon_key': 'family_restroom'},
+    <String, Object?>{'slug': 'friends', 'name': 'الأصدقاء', 'color_hex': '#2563EB', 'icon_key': 'sentiment_satisfied'},
+    <String, Object?>{'slug': 'school_peers', 'name': 'زملاء المدرسة', 'color_hex': '#7C3AED', 'icon_key': 'school'},
+    <String, Object?>{'slug': 'university_peers', 'name': 'زملاء الجامعة', 'color_hex': '#6D28D9', 'icon_key': 'school'},
+    <String, Object?>{'slug': 'grad_peers', 'name': 'زملاء الدراسات العليا', 'color_hex': '#5B21B6', 'icon_key': 'school'},
+    <String, Object?>{'slug': 'work_colleagues', 'name': 'زملاء العمل', 'color_hex': '#A16207', 'icon_key': 'work'},
+    <String, Object?>{'slug': 'clients', 'name': 'العملاء', 'color_hex': '#C2410C', 'icon_key': 'business_center'},
+    <String, Object?>{'slug': 'suppliers', 'name': 'الموردون', 'color_hex': '#475569', 'icon_key': 'inventory_2'},
+    <String, Object?>{'slug': 'partners', 'name': 'الشركاء', 'color_hex': '#0369A1', 'icon_key': 'handshake'},
+    <String, Object?>{'slug': 'investors', 'name': 'المستثمرون', 'color_hex': '#047857', 'icon_key': 'account_balance'},
+    <String, Object?>{'slug': 'government', 'name': 'الجهات الحكومية', 'color_hex': '#334155', 'icon_key': 'account_balance'},
+    <String, Object?>{'slug': 'hospitals', 'name': 'المستشفيات', 'color_hex': '#BE123C', 'icon_key': 'local_hospital'},
+    <String, Object?>{'slug': 'universities', 'name': 'الجامعات', 'color_hex': '#4338CA', 'icon_key': 'school'},
+    <String, Object?>{'slug': 'vip', 'name': 'الشخصيات المهمة', 'color_hex': '#B45309', 'icon_key': 'star'},
+    <String, Object?>{'slug': 'neighbors', 'name': 'الجيران', 'color_hex': '#15803D', 'icon_key': 'home'},
+    <String, Object?>{'slug': 'acquaintances', 'name': 'المعارف', 'color_hex': '#64748B', 'icon_key': 'people'},
+    <String, Object?>{'slug': 'service_numbers', 'name': 'أرقام الخدمات', 'color_hex': '#0E7490', 'icon_key': 'support_agent'},
+  ];
+
+  /// Runs the pre-seed backup gate and one-time adoption without nesting the
+  /// adoption transaction inside a database open callback.
+  static Future<Map<String, int>> prepareAndAdoptSprint3ACategories(
+    dynamic database, {
+    required Future<void> Function() createBackup,
+  }) async {
+    final marker = (await database.query(
+      'app_settings', columns: <String>['value'], where: 'key = ?',
+      whereArgs: <Object?>['sprint3a_categories_seeded_v1'], limit: 1,
+    ) as List).cast<Map<String, Object?>>();
+    if (marker.isNotEmpty && marker.single['value'] == '1') {
+      return const <String, int>{'adopted': 0, 'added': 0};
+    }
+    final counts = await database.rawQuery('''
+SELECT (SELECT COUNT(*) FROM entities) AS entity_count,
+       (SELECT COUNT(*) FROM tags) AS tag_count
+''');
+    final row = counts.single;
+    if ((row['entity_count'] as int? ?? 0) > 0 || (row['tag_count'] as int? ?? 0) > 0) {
+      await createBackup();
+    }
+    return database.transaction<Map<String, int>>((transaction) async =>
+        adoptSprint3ACategories(transaction));
+  }
+
+  /// One-time, in-place adoption of the Sprint 3A category taxonomy.
+  /// Caller is responsible for taking the pre-seed encrypted backup first.
+  static Future<Map<String, int>> adoptSprint3ACategories(dynamic database) async {
+    final marker = (await database.query(
+      'app_settings',
+      columns: <String>['value'],
+      where: 'key = ?',
+      whereArgs: <Object?>['sprint3a_categories_seeded_v1'],
+      limit: 1,
+    ) as List).cast<Map<String, Object?>>();
+    if (marker.isNotEmpty && marker.single['value'] == '1') {
+      return const <String, int>{'adopted': 0, 'added': 0};
+    }
+
+    var adopted = 0;
+    var added = 0;
+    final now = _nowUtc();
+    final tags = (await database.query('tags') as List).cast<Map<String, Object?>>();
+    final usedIds = <String>{};
+    final normalizedNameById = <String, String>{
+      for (final tag in tags)
+        tag['id'] as String: ArabicTextNormalizer.normalizeForComparison(tag['name'] as String? ?? ''),
+    };
+
+    for (var index = 0; index < sprint3ACategories.length; index++) {
+      final category = sprint3ACategories[index];
+      final slug = category['slug'] as String;
+      final name = category['name'] as String;
+      final normalized = ArabicTextNormalizer.normalizeForComparison(name);
+      Map<String, Object?>? match;
+      for (final tag in tags) {
+        if (!usedIds.contains(tag['id']) && tag['slug'] == slug) {
+          match = tag;
+          break;
+        }
+      }
+      if (match == null) {
+        for (final tag in tags) {
+          if (!usedIds.contains(tag['id']) && normalizedNameById[tag['id']] == normalized) {
+            match = tag;
+            break;
+          }
+        }
+      }
+      if (match == null && slug == 'vip') {
+        for (final tag in tags) {
+          if (!usedIds.contains(tag['id']) &&
+              ((tag['name'] as String? ?? '').trim() == 'شخصيات مهمة' || tag['slug'] == 'vip')) {
+            match = tag;
+            break;
+          }
+        }
+      }
+
+      if (match == null) {
+        final id = UuidValue.stable('sprint3a-category-$slug');
+        await database.insert('tags', <String, Object?>{
+          'id': id,
+          'name': name,
+          'slug': slug,
+          'color_hex': category['color_hex'],
+          'icon_key': category['icon_key'],
+          'is_system': 1,
+          'created_at_utc': now,
+          'sort_order': index,
+          'updated_at_utc': now,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        final inserted = (await database.query('tags', where: 'slug = ?', whereArgs: <Object?>[slug], limit: 1) as List)
+            .cast<Map<String, Object?>>();
+        if (inserted.isEmpty) {
+          throw StateError('Could not safely create Sprint 3A category metadata.');
+        }
+        usedIds.add(inserted.single['id'] as String);
+        added++;
+      } else {
+        final id = match['id'] as String;
+        usedIds.add(id);
+        final collidingSlug = tags.any((candidate) => candidate['id'] != id && candidate['slug'] == slug);
+        await database.update('tags', <String, Object?>{
+          'is_system': 1,
+          'sort_order': index,
+          'updated_at_utc': now,
+          if (!collidingSlug) 'slug': slug,
+        }, where: 'id = ?', whereArgs: <Object?>[id]);
+        adopted++;
+      }
+    }
+
+    for (final entry in <String, int>{
+      'sprint3a_adopted_count': adopted,
+      'sprint3a_added_count': added,
+    }.entries) {
+      await database.insert('app_settings', <String, Object?>{
+        'key': entry.key,
+        'value': '${entry.value}',
+        'updated_at_utc': now,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+    await database.insert('app_settings', <String, Object?>{
+      'key': 'sprint3a_adoption_summary_acked',
+      'value': '0',
+      'updated_at_utc': now,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    await database.insert('app_settings', <String, Object?>{
+      'key': 'sprint3a_categories_seeded_v1',
+      'value': '1',
+      'updated_at_utc': now,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    return <String, int>{'adopted': adopted, 'added': added};
+  }
+
   static Future<bool> hasFts5(dynamic database) async {
     return _hasTable(database, 'entities_fts');
   }
 
-  static Future<void> seedTaxonomy(dynamic database) async {
+  static Future<void> seedTaxonomy(dynamic database, {bool seedLegacyTags = true}) async {
     final now = _nowUtc();
     final tags = <Map<String, Object?>>[
       <String, Object?>{'slug': 'family', 'name': 'العائلة', 'color_hex': '#0D7A6F', 'icon_key': 'family_restroom'},
@@ -1030,6 +1333,21 @@ ON entities_search_index(search_text)
       <String, Object?>{'slug': 'suppliers', 'name': 'الموردون', 'color_hex': '#475569', 'icon_key': 'inventory_2'},
       <String, Object?>{'slug': 'important', 'name': 'شخصيات مهمة', 'color_hex': '#B45309', 'icon_key': 'star'},
     ];
+    final seededRows = (await database.query(
+      'app_settings',
+      columns: <String>['value'],
+      where: 'key = ?',
+      whereArgs: <Object?>['sprint3a_categories_seeded_v1'],
+      limit: 1,
+    ) as List).cast<Map<String, Object?>>();
+    final sprint3aSeeded = seededRows.isNotEmpty && seededRows.single['value'] == '1';
+    final rowCounts = await database.rawQuery('''
+SELECT (SELECT COUNT(*) FROM entities) AS entity_count,
+       (SELECT COUNT(*) FROM tags) AS tag_count
+''');
+    final hasExistingRecords = (rowCounts.single['entity_count'] as int? ?? 0) > 0 ||
+        (rowCounts.single['tag_count'] as int? ?? 0) > 0;
+    if (seedLegacyTags && !sprint3aSeeded && !hasExistingRecords) {
     for (final tag in tags) {
       await database.insert(
         'tags',
@@ -1041,6 +1359,7 @@ ON entities_search_index(search_text)
         },
         conflictAlgorithm: ConflictAlgorithm.ignore,
       );
+    }
     }
 
     final domains = <Map<String, String>>[
@@ -1074,13 +1393,20 @@ ON entities_search_index(search_text)
     }
     await database.execute('ALTER TABLE contacts RENAME TO legacy_contacts');
     await database.execute(createSystemProbeSql);
-    await createHybridSchema(database);
+    await createHybridSchema(database, seedLegacyTags: false);
 
     final legacyContacts = (await database.query('legacy_contacts') as List).cast<Map<String, Object?>>();
     final legacyPhones = hasLegacyPhones
         ? (await database.query('legacy_contact_phones') as List).cast<Map<String, Object?>>()
         : <Map<String, Object?>>[];
     final phonesByContact = <int, List<Map<String, Object?>>>{};
+    final legacyTagCache = <String, String>{};
+    final legacyTagRows = (await database.query('tags') as List).cast<Map<String, Object?>>();
+    final legacyOccupiedSlugs = legacyTagRows.map((tag) => tag['slug'] as String? ?? '').toSet();
+    for (final tag in legacyTagRows) {
+      final key = ArabicTextNormalizer.normalizeForComparison(tag['name'] as String? ?? '');
+      if (key.isNotEmpty) legacyTagCache.putIfAbsent(key, () => tag['id'] as String);
+    }
     for (final phone in legacyPhones) {
       final contactId = phone['contact_id'] as int;
       phonesByContact.putIfAbsent(contactId, () => <Map<String, Object?>>[]).add(phone);
@@ -1126,36 +1452,31 @@ ON entities_search_index(search_text)
       );
 
       if (category.isNotEmpty) {
-        final tagId = UuidValue.stable('legacy-tag-${ArabicTextNormalizer.normalize(category)}');
-        await database.insert(
-          'tags',
-          <String, Object?>{
-            'id': tagId,
-            'name': category,
-            'slug': 'legacy-${tagId.substring(0, 8)}',
-            'color_hex': '#0D7A6F',
-            'icon_key': 'label',
-            'is_system': 0,
-            'created_at_utc': updated,
-          },
-          conflictAlgorithm: ConflictAlgorithm.ignore,
-        );
-        final tagRows = (await database.query(
-          'tags',
-          columns: <String>['id'],
-          where: 'name = ?',
-          whereArgs: <Object?>[category],
-          limit: 1,
-        ) as List).cast<Map<String, Object?>>();
-        if (tagRows.isEmpty) {
-          throw StateError('The migrated category tag could not be resolved: $category');
+        final normalizedCategory = ArabicTextNormalizer.normalizeForComparison(category);
+        var tagId = legacyTagCache[normalizedCategory];
+        if (tagId == null) {
+          tagId = UuidValue.stable('legacy-tag-$normalizedCategory');
+          final slug = TagSlugger.create(category, legacyOccupiedSlugs);
+          legacyOccupiedSlugs.add(slug);
+          await database.insert(
+            'tags',
+            <String, Object?>{
+              'id': tagId,
+              'name': category,
+              'slug': slug,
+              'color_hex': '#0D7A6F',
+              'icon_key': 'label',
+              'is_system': 0,
+              'created_at_utc': updated,
+              'updated_at_utc': updated,
+            },
+            conflictAlgorithm: ConflictAlgorithm.ignore,
+          );
+          legacyTagCache[normalizedCategory] = tagId;
         }
         await database.insert(
           'entity_tags',
-          <String, Object?>{
-            'entity_id': entityId,
-            'tag_id': tagRows.single['id'],
-          },
+          <String, Object?>{'entity_id': entityId, 'tag_id': tagId},
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );
       }

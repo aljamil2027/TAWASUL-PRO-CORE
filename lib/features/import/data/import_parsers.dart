@@ -477,12 +477,12 @@ class ImportParsers {
 
   static List<String> _vCardTags(Map<String, List<_VcfProperty>> values) {
     final tags = <String>[];
+    final normalizedTags = <String>{};
     for (final property in values['CATEGORIES'] ?? const <_VcfProperty>[]) {
       for (final part in property.value.split(',')) {
         final tag = part.trim();
-        if (tag.isNotEmpty && !tags.contains(tag)) {
-          tags.add(tag);
-        }
+        final normalized = ArabicTextNormalizer.normalizeForComparison(tag);
+        if (normalized.isNotEmpty && normalizedTags.add(normalized)) tags.add(tag);
       }
     }
     return tags.toList(growable: false);
@@ -493,11 +493,11 @@ class ImportParsers {
       return const <String>[];
     }
     final tags = <String>[];
+    final normalizedTags = <String>{};
     for (final part in raw.split(RegExp(r'[,;|]'))) {
       final tag = part.trim();
-      if (tag.isNotEmpty && !tags.contains(tag)) {
-        tags.add(tag);
-      }
+      final normalized = ArabicTextNormalizer.normalizeForComparison(tag);
+      if (normalized.isNotEmpty && normalizedTags.add(normalized)) tags.add(tag);
     }
     return tags.toList(growable: false);
   }

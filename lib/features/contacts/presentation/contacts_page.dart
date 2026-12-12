@@ -420,16 +420,7 @@ class _TrustChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final label = switch (level) {
-      TrustLevel.veryTrusted => 'موثوق جداً',
-      TrustLevel.trusted => 'موثوق',
-      TrustLevel.needsFollowUp => 'متابعة',
-      TrustLevel.unknown => 'غير معروف',
-      TrustLevel.suspicious => 'مشكوك فيه',
-      TrustLevel.spam => 'مزعج',
-      TrustLevel.blocked => 'محظور',
-      TrustLevel.potentialFraud => 'احتيالي محتمل',
-    };
+    final label = trustLevelLabel(context, level);
     return Chip(
       label: Text(label, style: Theme.of(context).textTheme.labelSmall),
       visualDensity: VisualDensity.compact,

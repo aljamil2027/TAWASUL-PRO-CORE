@@ -88,6 +88,7 @@ void main() {
         1,
       );
 
+      final timelineBeforeRollback = (await database.rawQuery('SELECT COUNT(*) AS n FROM timeline_events')).single['n'] as int;
       var lastRollbackProgress = 0;
       final rollbackStarted = DateTime.now();
       await repository.rollback(
@@ -100,8 +101,22 @@ void main() {
       expect((await repository.findJob(job))!.rollbackState, 'completed');
       expect(
         (await database.rawQuery('SELECT COUNT(*) AS count FROM entities')).single['count'],
+        5001,
+      );
+      expect(
+        (await database.rawQuery('SELECT COUNT(*) AS count FROM entities WHERE is_archived = 1 AND merged_into_entity_id IS NULL')).single['count'],
+        5000,
+      );
+      expect(
+        (await database.rawQuery('SELECT COUNT(*) AS count FROM entities WHERE is_archived = 0 AND merged_into_entity_id IS NULL')).single['count'],
         1,
       );
+      final rollbackFlag = await database.query('app_settings', columns: <String>['value'], where: 'key = ?', whereArgs: const <Object?>['allow_append_only_rollback']);
+      expect(rollbackFlag.isEmpty || rollbackFlag.single['value'] == '0', isTrue);
+      final timelineAfterRollback = (await database.rawQuery('SELECT COUNT(*) AS n FROM timeline_events')).single['n'] as int;
+      expect(timelineAfterRollback, greaterThanOrEqualTo(timelineBeforeRollback));
+      expect((await database.rawQuery("SELECT COUNT(*) AS n FROM timeline_events WHERE event_type = 'import_rollback'")).single['n'], 1);
+      print('IMPORT_ROLLBACK_SOFT_DELETE entities=5001 archived=5000 active=1 timeline_before=$timelineBeforeRollback timeline_after=$timelineAfterRollback allow_append_only_rollback=${rollbackFlag.isEmpty ? 'absent' : rollbackFlag.single['value']}');
       expect(
         (await database.rawQuery("SELECT COUNT(*) AS count FROM import_job_items WHERE rollback_state = 'processed'")).single['count'],
         5000,
