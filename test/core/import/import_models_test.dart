@@ -53,4 +53,38 @@ void main() {
     expect(breakdown.duplicatesSkipped, 1);
     expect(breakdown.invalidFlagged, 1);
   });
+
+  test('analysis edits retain non-PII metrics and truncated-search review flags', () {
+    const metrics = ImportAnalysisMetrics(
+      comparisons: 4,
+      skippedBucketCount: 2,
+      parseMs: 1,
+      normalizeMs: 2,
+      deduplicateMs: 3,
+      totalMs: 6,
+    );
+    const candidate = ImportCandidate(
+      candidateId: 'row',
+      row: ImportContactRow(rowNumber: 1, displayName: 'اصطناعي'),
+      classification: ImportClassification.possibleDuplicate,
+      matches: <DuplicateMatch>[],
+      matchSearchTruncated: true,
+    );
+    const analysis = ImportAnalysis(
+      sourceType: ImportSourceType.csv,
+      sourceLabel: 'synthetic',
+      candidates: <ImportCandidate>[candidate],
+      elapsedMilliseconds: 6,
+      metrics: metrics,
+    );
+    expect(ImportCandidate.fromJson(candidate.toJson()).matchSearchTruncated, isTrue);
+    expect(ImportAnalysisMetrics.fromJson(metrics.toJson()).toJson(), metrics.toJson());
+    final edited = analysis.withDecisions(<String>['row'], ImportDecision.skip);
+    expect(edited.metrics, same(metrics));
+    expect(edited.candidates.single.matchSearchTruncated, isTrue);
+    expect(
+      analysis.withCandidate(candidate.copyWith(decision: ImportDecision.skip)).metrics,
+      same(metrics),
+    );
+  });
 }

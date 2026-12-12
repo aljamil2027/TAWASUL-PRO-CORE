@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
 
@@ -7,6 +8,9 @@ import '../../../core/identity/uuid_value.dart';
 import '../../../core/phone/phone_number_normalizer.dart';
 import '../../../core/text/arabic_text_normalizer.dart';
 import '../domain/import_models.dart';
+
+typedef ImportAnalysisProgressCallback = void Function(ImportProgress progress);
+typedef ImportParseProgressCallback = void Function(int processed, int total);
 
 /// Pure-Dart parsers for the supported offline sources. No parser opens the
 /// database or performs network I/O, which makes the same code usable inside
@@ -41,6 +45,8 @@ class ImportParsers {
   static List<ImportContactRow> parseVcf(
     String input, {
     String defaultCountryCode = '+967',
+    bool normalizePhones = true,
+    ImportParseProgressCallback? onProgress,
   }) {
     final rows = <ImportContactRow>[];
     final cards = <List<String>>[];
@@ -59,6 +65,7 @@ class ImportParsers {
       }
     }
 
+    onProgress?.call(0, cards.length);
     for (var index = 0; index < cards.length; index++) {
       final values = <String, List<_VcfProperty>>{};
       for (final propertyLine in cards[index]) {
@@ -81,10 +88,11 @@ class ImportParsers {
           continue;
         }
         phones.add(
-          phoneValue(
+          _parsedPhoneValue(
             raw,
             label: _vCardPhoneLabel(tel.parameters),
             defaultCountryCode: defaultCountryCode,
+            normalizePhones: normalizePhones,
           ),
         );
       }
@@ -100,6 +108,7 @@ class ImportParsers {
           tags: _vCardTags(values),
         ),
       );
+      onProgress?.call(index + 1, cards.length);
     }
     return rows;
   }
@@ -108,6 +117,8 @@ class ImportParsers {
     String input, {
     String defaultCountryCode = '+967',
     Map<String, int>? manualMapping,
+    bool normalizePhones = true,
+    ImportParseProgressCallback? onProgress,
   }) {
     final withoutBom = input.startsWith('\uFEFF') ? input.substring(1) : input;
     final delimiter = _detectDelimiter(withoutBom);
@@ -120,9 +131,11 @@ class ImportParsers {
         .toList(growable: false);
     final mapping = _CsvMapping.fromHeaders(headers, manualMapping);
     final output = <ImportContactRow>[];
+    onProgress?.call(0, rows.length - 1);
     for (var index = 1; index < rows.length; index++) {
       final values = rows[index];
       if (values.every((item) => item.trim().isEmpty)) {
+        onProgress?.call(index, rows.length - 1);
         continue;
       }
       String valueAt(int? column) {
@@ -139,10 +152,11 @@ class ImportParsers {
           continue;
         }
         phoneValues.add(
-          phoneValue(
+          _parsedPhoneValue(
             raw,
             label: phoneColumn.label,
             defaultCountryCode: defaultCountryCode,
+            normalizePhones: normalizePhones,
           ),
         );
       }
@@ -164,6 +178,7 @@ class ImportParsers {
           tags: _splitTags(valueAt(mapping.tags)),
         ),
       );
+      onProgress?.call(index, rows.length - 1);
     }
     return output;
   }
@@ -172,6 +187,8 @@ class ImportParsers {
     List<int> bytes, {
     String defaultCountryCode = '+967',
     Map<String, int>? manualMapping,
+    bool normalizePhones = true,
+    ImportParseProgressCallback? onProgress,
   }) {
     final archive = ZipDecoder().decodeBytes(bytes, verify: false);
     final sheetFile = _archiveFile(archive, 'xl/worksheets/sheet1.xml');
@@ -216,6 +233,8 @@ class ImportParsers {
       rows,
       defaultCountryCode: defaultCountryCode,
       manualMapping: manualMapping,
+      normalizePhones: normalizePhones,
+      onProgress: onProgress,
     );
   }
 
@@ -237,6 +256,8 @@ class ImportParsers {
     List<List<String>> rows, {
     required String defaultCountryCode,
     Map<String, int>? manualMapping,
+    bool normalizePhones = true,
+    ImportParseProgressCallback? onProgress,
   }) {
     if (rows.isEmpty) {
       return const <ImportContactRow>[];
@@ -244,6 +265,7 @@ class ImportParsers {
     final headers = rows.first.map((item) => item.trim()).toList(growable: false);
     final mapping = _CsvMapping.fromHeaders(headers, manualMapping);
     final contacts = <ImportContactRow>[];
+    onProgress?.call(0, rows.length - 1);
     for (var index = 1; index < rows.length; index++) {
       final values = rows[index];
       String valueAt(int? column) =>
@@ -255,10 +277,11 @@ class ImportParsers {
           continue;
         }
         phones.add(
-          phoneValue(
+          _parsedPhoneValue(
             raw,
             label: column.label,
             defaultCountryCode: defaultCountryCode,
+            normalizePhones: normalizePhones,
           ),
         );
       }
@@ -279,6 +302,7 @@ class ImportParsers {
           tags: _splitTags(valueAt(mapping.tags)),
         ),
       );
+      onProgress?.call(index, rows.length - 1);
     }
     return contacts;
   }
@@ -490,6 +514,22 @@ class ImportParsers {
     };
   }
 
+  // Public parser calls retain their normalized-phone contract. The worker
+  // defers this work so parsing and normalization have separate delta laps.
+  static ImportPhoneValue _parsedPhoneValue(
+    String raw, {
+    required String label,
+    required String defaultCountryCode,
+    required bool normalizePhones,
+  }) => normalizePhones
+      ? phoneValue(raw, label: label, defaultCountryCode: defaultCountryCode)
+      : ImportPhoneValue(
+          rawNumber: raw.trim(),
+          label: label,
+          normalizedE164: '',
+          isIncomplete: false,
+        );
+
   static bool _isServiceCode(String raw) {
     final compact = raw.replaceAll(RegExp(r'\s+'), '');
     return RegExp(r'^[*#][0-9٠-٩۰-۹*#]+$').hasMatch(compact);
@@ -595,11 +635,207 @@ class _CsvMapping {
   }
 }
 
-/// Runs parsing, normalization, and duplicate classification away from the UI
-/// isolate. The request/result boundary is JSON-like so it remains safe for
-/// Dart's isolate message passing on Android and desktop tests.
+/// Cancellation is a separate, non-PII outcome, not a malformed-source error.
+class ImportAnalysisCancelled implements Exception {
+  const ImportAnalysisCancelled();
+
+  @override
+  String toString() => 'تم إلغاء التحليل دون تغيير البيانات.';
+}
+
+/// One-shot, read-only analysis worker. Cancellation and timeout both kill
+/// the actual isolate (including a spawn/cancel race), cancel the subscription,
+/// and close its receive port. No database handle ever reaches this worker.
+class ImportAnalysisWorker {
+  Isolate? _isolate;
+  ReceivePort? _port;
+  StreamSubscription<dynamic>? _subscription;
+  Completer<Map<String, Object?>>? _completion;
+  bool _started = false;
+  bool _closed = false;
+  bool _cancelled = false;
+
+  bool get isRunning => _started && !_closed;
+  bool get hasOpenPort => _port != null;
+  bool get isCancelled => _cancelled;
+
+  Future<ImportAnalysis> analyze({
+    required ImportSourceType sourceType,
+    required String sourceLabel,
+    required List<ExistingEntityForDuplicate> existing,
+    List<int>? bytes,
+    List<DeviceContactInput>? contacts,
+    List<ImportContactRow>? rows,
+    String defaultCountryCode = '+967',
+    Map<String, int>? manualMapping,
+    ImportAnalysisProgressCallback? onProgress,
+    Duration timeout = const Duration(minutes: 10),
+  }) async {
+    if (_cancelled) {
+      throw const ImportAnalysisCancelled();
+    }
+    if (_started) {
+      throw StateError('Use a fresh analysis worker for each import.');
+    }
+    _started = true;
+    // Only shape data here; normalization belongs to the worker isolate.
+    final contactRows = contacts?.map(
+      (contact) => ImportContactRow(
+        rowNumber: 0,
+        displayName: contact.displayName,
+        givenName: contact.givenName,
+        familyName: contact.familyName,
+        organization: contact.organization,
+        notes: contact.notes,
+        tags: contact.tags,
+        phones: contact.phones
+            .map(
+              (phone) => ImportPhoneValue(
+                rawNumber: phone.number,
+                label: phone.label,
+                normalizedE164: '',
+                isIncomplete: false,
+              ),
+            )
+            .toList(growable: false),
+      ),
+    );
+    final request = <String, Object?>{
+      'mode': bytes == null ? 'rows' : 'bytes',
+      'normalizePhones': rows == null,
+      'sourceType': sourceType.wireValue,
+      'sourceLabel': sourceLabel,
+      'bytes': bytes,
+      'defaultCountryCode': defaultCountryCode,
+      'manualMapping': manualMapping,
+      'rows': (rows ?? contactRows ?? const <ImportContactRow>[])
+          .map((row) => row.toJson())
+          .toList(growable: false),
+      'existing': existing.map((item) => item.toJson()).toList(growable: false),
+    };
+    final completion = Completer<Map<String, Object?>>();
+    _completion = completion;
+    final port = ReceivePort();
+    _port = port;
+    _subscription = port.listen((dynamic message) {
+      if (completion.isCompleted) {
+        return;
+      }
+      if (message is Map<String, Object?>) {
+        switch (message['type']) {
+          case 'progress':
+            onProgress?.call(
+              ImportProgress(
+                phase: message['phase'] as String,
+                processed: message['processed'] as int,
+                total: message['total'] as int,
+              ),
+            );
+          case 'result':
+            completion.complete(message['analysis']! as Map<String, Object?>);
+          default:
+            completion.completeError(_analysisError());
+        }
+      } else {
+        // onError and unexpected onExit messages are intentionally sanitized:
+        // parser exceptions may contain source text and must not reach logs.
+        completion.completeError(_analysisError());
+      }
+    });
+    try {
+      unawaited(
+        Isolate.spawn<Map<String, Object?>>(
+          _importAnalysisEntryPoint,
+          <String, Object?>{'request': request, 'port': port.sendPort},
+          onError: port.sendPort,
+          onExit: port.sendPort,
+          errorsAreFatal: true,
+          debugName: 'import-analysis',
+        ).then<void>(
+          (isolate) {
+            if (_closed) {
+              isolate.kill(priority: Isolate.immediate);
+            } else {
+              _isolate = isolate;
+            }
+          },
+          onError: (Object error, StackTrace stack) {
+            if (!completion.isCompleted) {
+              completion.completeError(_analysisError());
+            }
+          },
+        ),
+      );
+      // This timeout covers spawn + all analysis phases, not just the wait
+      // for the last message. The finally block kills timed-out computation.
+      final json = await completion.future.timeout(timeout);
+      return ImportEngine._analysisFromJson(json);
+    } finally {
+      _close();
+    }
+  }
+
+  void cancel() {
+    _cancelled = true;
+    final completion = _completion;
+    if (completion != null && !completion.isCompleted) {
+      completion.completeError(const ImportAnalysisCancelled());
+    }
+    _close();
+  }
+
+  void _close() {
+    _closed = true;
+    _isolate?.kill(priority: Isolate.immediate);
+    _isolate = null;
+    _port?.close();
+    _port = null;
+    unawaited(_subscription?.cancel());
+    _subscription = null;
+  }
+
+  static StateError _analysisError() =>
+      StateError('تعذر تحليل المصدر محلياً. تحقق من تنسيق الملف ثم أعد المحاولة.');
+}
+
+void _importAnalysisEntryPoint(Map<String, Object?> message) {
+  final port = message['port']! as SendPort;
+  final request = message['request']! as Map<String, Object?>;
+  var previousPhase = '';
+  var previousProcessed = -1;
+  void progress(String phase, int processed, int total) {
+    if (phase != previousPhase ||
+        processed == 0 ||
+        processed == total ||
+        processed - previousProcessed >= ImportEngine.progressInterval) {
+      port.send(<String, Object?>{
+        'type': 'progress',
+        'phase': phase,
+        'processed': processed,
+        'total': total,
+      });
+      previousPhase = phase;
+      previousProcessed = processed;
+    }
+  }
+
+  try {
+    final analysis = ImportEngine._analyzeRequest(request, progress);
+    Isolate.exit(port, <String, Object?>{'type': 'result', 'analysis': analysis});
+  } catch (_) {
+    // Never send source-dependent exception text or stack traces.
+    Isolate.exit(port, <String, Object?>{'type': 'error'});
+  }
+}
+
+/// Indexed exact lookups plus bounded fuzzy review, all off the UI isolate.
 class ImportEngine {
   const ImportEngine._();
+
+  static const int maxBucketSize = 150;
+  static const int maxComparisonsPerRow = 40;
+  static const int maxExactMatchesPerRow = 40;
+  static const int progressInterval = 200;
 
   static Future<ImportAnalysis> analyzeBytes({
     required ImportSourceType sourceType,
@@ -608,189 +844,259 @@ class ImportEngine {
     required List<ExistingEntityForDuplicate> existing,
     String defaultCountryCode = '+967',
     Map<String, int>? manualMapping,
-  }) async {
-    final result = await _runIsolate(<String, Object?>{
-      'mode': 'bytes',
-      'sourceType': sourceType.wireValue,
-      'sourceLabel': sourceLabel,
-      'bytes': bytes,
-      'defaultCountryCode': defaultCountryCode,
-      'manualMapping': manualMapping,
-      'existing': existing.map((item) => item.toJson()).toList(growable: false),
-    });
-    return _analysisFromJson(result);
-  }
+    ImportAnalysisWorker? worker,
+    ImportAnalysisProgressCallback? onProgress,
+    Duration timeout = const Duration(minutes: 10),
+  }) => (worker ?? ImportAnalysisWorker()).analyze(
+    sourceType: sourceType,
+    sourceLabel: sourceLabel,
+    bytes: bytes,
+    existing: existing,
+    defaultCountryCode: defaultCountryCode,
+    manualMapping: manualMapping,
+    onProgress: onProgress,
+    timeout: timeout,
+  );
 
   static Future<ImportAnalysis> analyzeDeviceContacts({
     required String sourceLabel,
     required List<DeviceContactInput> contacts,
     required List<ExistingEntityForDuplicate> existing,
     String defaultCountryCode = '+967',
-  }) async {
-    final result = await _runIsolate(<String, Object?>{
-      'mode': 'rows',
-      'sourceType': ImportSourceType.deviceContacts.wireValue,
-      'sourceLabel': sourceLabel,
-      'defaultCountryCode': defaultCountryCode,
-      'rows': contacts
-          .map(
-            (contact) => ImportContactRow(
-              rowNumber: 0,
-              displayName: contact.displayName,
-              givenName: contact.givenName,
-              familyName: contact.familyName,
-              organization: contact.organization,
-              notes: contact.notes,
-              tags: contact.tags,
-              phones: contact.phones
-                  .map(
-                    (phone) => ImportParsers.phoneValue(
-                      phone.number,
-                      label: phone.label,
-                      defaultCountryCode: defaultCountryCode,
-                    ),
-                  )
-                  .toList(growable: false),
-            ),
-          )
-          .map((row) => row.toJson())
-          .toList(growable: false),
-      'existing': existing.map((item) => item.toJson()).toList(growable: false),
-    });
-    return _analysisFromJson(result);
-  }
+    ImportAnalysisWorker? worker,
+    ImportAnalysisProgressCallback? onProgress,
+    Duration timeout = const Duration(minutes: 10),
+  }) => (worker ?? ImportAnalysisWorker()).analyze(
+    sourceType: ImportSourceType.deviceContacts,
+    sourceLabel: sourceLabel,
+    contacts: contacts,
+    existing: existing,
+    defaultCountryCode: defaultCountryCode,
+    onProgress: onProgress,
+    timeout: timeout,
+  );
 
   static Future<ImportAnalysis> analyzeRows({
     required ImportSourceType sourceType,
     required String sourceLabel,
     required List<ImportContactRow> rows,
     required List<ExistingEntityForDuplicate> existing,
-  }) async {
-    final result = await _runIsolate(<String, Object?>{
-      'mode': 'rows',
-      'sourceType': sourceType.wireValue,
-      'sourceLabel': sourceLabel,
-      'rows': rows.map((row) => row.toJson()).toList(growable: false),
-      'existing': existing.map((item) => item.toJson()).toList(growable: false),
-    });
-    return _analysisFromJson(result);
-  }
+    ImportAnalysisWorker? worker,
+    ImportAnalysisProgressCallback? onProgress,
+    Duration timeout = const Duration(minutes: 10),
+  }) => (worker ?? ImportAnalysisWorker()).analyze(
+    sourceType: sourceType,
+    sourceLabel: sourceLabel,
+    rows: rows,
+    existing: existing,
+    onProgress: onProgress,
+    timeout: timeout,
+  );
 
-  static Future<Map<String, Object?>> _runIsolate(Map<String, Object?> request) {
-    return Isolate.run<Map<String, Object?>>(() => _analyzeRequest(request));
-  }
+  static Map<String, Object?> _analyzeRequest(
+    Map<String, Object?> request,
+    void Function(String phase, int processed, int total) progress,
+  ) {
+    final watch = Stopwatch()..start();
+    var lastLap = 0;
+    int lapMs() {
+      final now = watch.elapsedMilliseconds;
+      final delta = now - lastLap;
+      lastLap = now;
+      return delta;
+    }
 
-  static Map<String, Object?> _analyzeRequest(Map<String, Object?> request) {
-    final started = DateTime.now();
     final sourceType = ImportSourceTypeWire.fromWire(request['sourceType'] as String?);
     final defaultCountryCode = request['defaultCountryCode'] as String? ?? '+967';
-    final mode = request['mode'] as String? ?? 'bytes';
-    List<ImportContactRow> rows;
-    if (mode == 'rows') {
-      rows = (request['rows'] as List<Object?>? ?? const <Object?>[])
-          .whereType<Map<Object?, Object?>>()
-          .map((row) => ImportContactRow.fromJson(
-                row.map((key, value) => MapEntry(key.toString(), value)),
-              ))
-          .toList(growable: false);
+    progress('parse', 0, 0);
+    var parseTotal = 0;
+    void parseProgress(int processed, int total) {
+      parseTotal = total;
+      progress('parse', processed, total);
+    }
+
+    final List<ImportContactRow> rows;
+    if (request['mode'] == 'rows') {
+      final rawRows = request['rows'] as List<Map<String, Object?>>;
+      rows = <ImportContactRow>[];
+      for (var index = 0; index < rawRows.length; index++) {
+        rows.add(ImportContactRow.fromJson(rawRows[index]));
+        parseProgress(index + 1, rawRows.length);
+      }
     } else {
-      final bytes = (request['bytes'] as List<Object?>? ?? const <Object?>[])
-          .whereType<num>()
-          .map((value) => value.toInt())
-          .toList(growable: false);
+      final bytes = request['bytes']! as List<int>;
       rows = switch (sourceType) {
         ImportSourceType.vcf => ImportParsers.parseVcf(
-            utf8.decode(bytes, allowMalformed: true),
-            defaultCountryCode: defaultCountryCode,
-          ),
+          utf8.decode(bytes, allowMalformed: true),
+          defaultCountryCode: defaultCountryCode,
+          normalizePhones: false,
+          onProgress: parseProgress,
+        ),
         ImportSourceType.csv => ImportParsers.parseCsv(
-            utf8.decode(bytes, allowMalformed: true),
-            defaultCountryCode: defaultCountryCode,
-            manualMapping: _manualMapping(request['manualMapping']),
-          ),
+          utf8.decode(bytes, allowMalformed: true),
+          defaultCountryCode: defaultCountryCode,
+          manualMapping: _manualMapping(request['manualMapping']),
+          normalizePhones: false,
+          onProgress: parseProgress,
+        ),
         ImportSourceType.xlsx => ImportParsers.parseXlsx(
-            bytes,
-            defaultCountryCode: defaultCountryCode,
-            manualMapping: _manualMapping(request['manualMapping']),
-          ),
+          bytes,
+          defaultCountryCode: defaultCountryCode,
+          manualMapping: _manualMapping(request['manualMapping']),
+          normalizePhones: false,
+          onProgress: parseProgress,
+        ),
         ImportSourceType.deviceContacts => const <ImportContactRow>[],
       };
     }
+    progress('parse', parseTotal, parseTotal);
+    final parseMs = lapMs();
 
-    final existing = (request['existing'] as List<Object?>? ?? const <Object?>[])
-        .whereType<Map<Object?, Object?>>()
-        .map((item) => ExistingEntityForDuplicate.fromJson(
-              item.map((key, value) => MapEntry(key.toString(), value)),
-            ))
-        .toList(growable: false);
-    final candidates = <ImportCandidate>[];
-    final priorByPhone = <String, ImportCandidate>{};
-    final priorByName = <String, ImportCandidate>{};
-    final priorByNameBucket = <String, List<ImportCandidate>>{};
+    final rawExisting = request['existing']! as List<Map<String, Object?>>;
+    final normalizationTotal = rawExisting.length + rows.length;
+    progress('normalize', 0, normalizationTotal);
+    final databaseIndex = _DuplicateIndex();
+    for (var index = 0; index < rawExisting.length; index++) {
+      final entity = ExistingEntityForDuplicate.fromJson(rawExisting[index]);
+      final target = _MatchTarget(
+        id: entity.id,
+        displayName: entity.displayName,
+        normalizedName: ArabicTextNormalizer.normalizeForComparison(entity.displayName),
+      );
+      databaseIndex.add(
+        target,
+        entity.normalizedPhones
+            .where((phone) => phone.isNotEmpty)
+            .map((phone) => normalizePhoneNumber(phone, defaultCountryCode: defaultCountryCode))
+            .toSet(),
+      );
+      progress('normalize', index + 1, normalizationTotal);
+    }
+    final normalizedRows = <_NormalizedImportRow>[];
+    final fileBuckets = <String, _FuzzyBucket>{};
     for (var index = 0; index < rows.length; index++) {
       final row = rows[index];
       final rowNumber = row.rowNumber == 0 ? index + 1 : row.rowNumber;
-      final adjustedRow = row.rowNumber == rowNumber
-          ? row
-          : ImportContactRow(
-              rowNumber: rowNumber,
-              displayName: row.displayName,
-              givenName: row.givenName,
-              familyName: row.familyName,
-              organization: row.organization,
-              notes: row.notes,
-              phones: row.phones,
-              tags: row.tags,
-            );
-      final candidateId = UuidValue.stable(
-        'import-candidate-${sourceType.wireValue}-$rowNumber-${ArabicTextNormalizer.normalize(row.displayName)}',
+      final normalizedName = ArabicTextNormalizer.normalizeForComparison(row.displayName);
+      final adjustedRow = ImportContactRow(
+        rowNumber: rowNumber,
+        displayName: row.displayName,
+        givenName: row.givenName,
+        familyName: row.familyName,
+        organization: row.organization,
+        notes: row.notes,
+        tags: row.tags,
+        phones: row.phones
+            .map((phone) {
+              if (request['normalizePhones'] == true) {
+                return ImportParsers.phoneValue(
+                  phone.rawNumber,
+                  label: phone.label,
+                  defaultCountryCode: defaultCountryCode,
+                );
+              }
+              // analyzeRows accepts already-normalized rows. Preserve the caller's
+              // country and incomplete/service-code verdicts; canonicalize only
+              // the supplied identity key rather than guessing from its raw text.
+              return ImportPhoneValue(
+                rawNumber: phone.rawNumber,
+                label: phone.label,
+                normalizedE164: phone.normalizedE164.isEmpty
+                    ? ''
+                    : normalizePhoneNumber(
+                        phone.normalizedE164,
+                        defaultCountryCode: defaultCountryCode,
+                      ),
+                isIncomplete: phone.isIncomplete,
+                isServiceCode: phone.isServiceCode,
+                incompleteReason: phone.incompleteReason,
+              );
+            })
+            .toList(growable: false),
       );
-      final matches = _findMatches(
-        adjustedRow,
-        existing,
+      final target = _MatchTarget(
+        id: UuidValue.stable(
+          'import-candidate-${sourceType.wireValue}-$rowNumber-${ArabicTextNormalizer.normalize(row.displayName)}',
+        ),
+        displayName: row.displayName,
+        normalizedName: normalizedName,
+        rowIndex: index,
+      );
+      normalizedRows.add(_NormalizedImportRow(adjustedRow, target));
+      if (normalizedName.isNotEmpty) {
+        fileBuckets.putIfAbsent(_nameBucket(normalizedName), _FuzzyBucket.new).add(target);
+      }
+      progress('normalize', rawExisting.length + index + 1, normalizationTotal);
+    }
+    final normalizeMs = lapMs();
+
+    progress('deduplicate', 0, normalizedRows.length);
+    final stats = _ImportMatchStats();
+    final candidates = <ImportCandidate>[];
+    final priorByPhone = <String, _MatchTarget>{};
+    final priorByName = <String, _MatchTarget>{};
+    for (var index = 0; index < normalizedRows.length; index++) {
+      final incoming = normalizedRows[index];
+      final result = _findMatches(
+        incoming,
+        databaseIndex,
+        fileBuckets,
         priorByPhone: priorByPhone,
         priorByName: priorByName,
-        priorByNameBucket: priorByNameBucket,
+        stats: stats,
       );
+      final matches = result.matches;
+      final row = incoming.row;
       final hasExact = matches.any((match) => match.reason == DuplicateMatchReason.exactE164);
-      final hasPossible = matches.any((match) => match.reason != DuplicateMatchReason.exactE164);
       final classification = hasExact
           ? ImportClassification.exactPhone
-          : hasPossible
-              ? ImportClassification.possibleDuplicate
-              : adjustedRow.hasServiceCode
-                  ? ImportClassification.serviceCode
-                  : adjustedRow.hasNoPhone
-                      ? ImportClassification.noPhone
-                      : adjustedRow.hasIncompletePhone
-                          ? ImportClassification.incompletePhone
-                          : ImportClassification.newRecord;
-      final candidate = ImportCandidate(
-        candidateId: candidateId,
-        row: adjustedRow,
-        classification: classification,
-        matches: matches,
-        decision: switch (classification) {
-          ImportClassification.newRecord => ImportDecision.createNew,
-          ImportClassification.serviceCode => ImportDecision.skip,
-          _ => ImportDecision.review,
-        },
+          : matches.isNotEmpty || result.truncated
+          ? ImportClassification.possibleDuplicate
+          : row.hasServiceCode
+          ? ImportClassification.serviceCode
+          : row.hasNoPhone
+          ? ImportClassification.noPhone
+          : row.hasIncompletePhone
+          ? ImportClassification.incompletePhone
+          : ImportClassification.newRecord;
+      candidates.add(
+        ImportCandidate(
+          candidateId: incoming.target.id,
+          row: row,
+          classification: classification,
+          matches: matches,
+          matchSearchTruncated: result.truncated,
+          decision: switch (classification) {
+            ImportClassification.newRecord => ImportDecision.createNew,
+            ImportClassification.serviceCode => ImportDecision.skip,
+            _ => ImportDecision.review,
+          },
+        ),
       );
-      candidates.add(candidate);
-      for (final phone in adjustedRow.phones.where((phone) => phone.normalizedE164.isNotEmpty)) {
-        priorByPhone.putIfAbsent(phone.normalizedE164, () => candidate);
+      for (final phone in incoming.phones) {
+        priorByPhone.putIfAbsent(phone, () => incoming.target);
       }
-      final normalizedName = ArabicTextNormalizer.normalize(adjustedRow.displayName);
-      if (normalizedName.isNotEmpty) {
-        priorByName.putIfAbsent(normalizedName, () => candidate);
-        priorByNameBucket.putIfAbsent(_nameBucket(normalizedName), () => <ImportCandidate>[]).add(candidate);
+      if (incoming.target.normalizedName.isNotEmpty) {
+        priorByName.putIfAbsent(incoming.target.normalizedName, () => incoming.target);
       }
+      progress('deduplicate', index + 1, normalizedRows.length);
     }
+    final serialized = candidates.map((candidate) => candidate.toJson()).toList(growable: false);
+    final deduplicateMs = lapMs();
+    final totalMs = watch.elapsedMilliseconds;
     return <String, Object?>{
       'sourceType': sourceType.wireValue,
       'sourceLabel': request['sourceLabel'] as String? ?? sourceType.arabicLabel,
-      'elapsedMilliseconds': DateTime.now().difference(started).inMilliseconds,
-      'candidates': candidates.map((candidate) => candidate.toJson()).toList(growable: false),
+      'elapsedMilliseconds': totalMs,
+      'metrics': ImportAnalysisMetrics(
+        comparisons: stats.comparisons,
+        skippedBucketCount: stats.skippedBuckets.length,
+        parseMs: parseMs,
+        normalizeMs: normalizeMs,
+        deduplicateMs: deduplicateMs,
+        totalMs: totalMs,
+      ).toJson(),
+      'candidates': serialized,
     };
   }
 
@@ -801,141 +1107,136 @@ class ImportEngine {
     return raw.map((key, value) => MapEntry(key.toString(), (value as num).toInt()));
   }
 
-  static ImportAnalysis _analysisFromJson(Map<String, Object?> json) {
-    final rawCandidates = (json['candidates'] as List<Object?>? ?? const <Object?>[])
-        .whereType<Map<Object?, Object?>>()
-        .map((candidate) => ImportCandidate.fromJson(
-              candidate.map((key, value) => MapEntry(key.toString(), value)),
-            ))
-        .toList(growable: false);
-    return ImportAnalysis(
-      sourceType: ImportSourceTypeWire.fromWire(json['sourceType'] as String?),
-      sourceLabel: json['sourceLabel'] as String? ?? '',
-      candidates: rawCandidates,
-      elapsedMilliseconds: (json['elapsedMilliseconds'] as num?)?.toInt() ?? 0,
-    );
-  }
+  static ImportAnalysis _analysisFromJson(Map<String, Object?> json) => ImportAnalysis(
+    sourceType: ImportSourceTypeWire.fromWire(json['sourceType'] as String?),
+    sourceLabel: json['sourceLabel'] as String? ?? '',
+    candidates: (json['candidates']! as List<Map<String, Object?>>)
+        .map(ImportCandidate.fromJson)
+        .toList(growable: false),
+    elapsedMilliseconds: (json['elapsedMilliseconds']! as num).toInt(),
+    metrics: ImportAnalysisMetrics.fromJson(json['metrics']! as Map<String, Object?>),
+  );
 
-  static List<DuplicateMatch> _findMatches(
-    ImportContactRow row,
-    List<ExistingEntityForDuplicate> existing, {
-    required Map<String, ImportCandidate> priorByPhone,
-    required Map<String, ImportCandidate> priorByName,
-    required Map<String, List<ImportCandidate>> priorByNameBucket,
+  static _RowMatches _findMatches(
+    _NormalizedImportRow incoming,
+    _DuplicateIndex existing,
+    Map<String, _FuzzyBucket> fileBuckets, {
+    required Map<String, _MatchTarget> priorByPhone,
+    required Map<String, _MatchTarget> priorByName,
+    required _ImportMatchStats stats,
   }) {
-    final normalizedName = ArabicTextNormalizer.normalize(row.displayName);
-    final incomingPhones = row.phones
-        .map((phone) => phone.normalizedE164)
-        .where((phone) => phone.isNotEmpty)
-        .toSet();
-    final matches = <DuplicateMatch>[];
-    for (final entity in existing) {
-      final sharedPhone = incomingPhones.intersection(entity.normalizedPhones.toSet());
-      if (sharedPhone.isNotEmpty) {
-        matches.add(
-          DuplicateMatch(
-            existingEntityId: entity.id,
-            existingDisplayName: entity.displayName,
-            reason: DuplicateMatchReason.exactE164,
-            confidenceScore: 1,
-            matchingE164: sharedPhone.first,
-          ),
-        );
-        continue;
+    final normalizedName = incoming.target.normalizedName;
+    final matches = <String, DuplicateMatch>{};
+    var truncated = false;
+    void add(_MatchTarget target, DuplicateMatchReason reason, double score, [String? phone]) {
+      if (matches.containsKey(target.key)) {
+        return;
       }
-      if (normalizedName.isNotEmpty && normalizedName == entity.normalizedName) {
-        matches.add(
-          DuplicateMatch(
-            existingEntityId: entity.id,
-            existingDisplayName: entity.displayName,
-            reason: DuplicateMatchReason.exactNormalizedName,
-            confidenceScore: .9,
-          ),
-        );
-        continue;
+      if (matches.length >= maxExactMatchesPerRow) {
+        truncated = true;
+        return;
       }
-      final score = _nameSimilarity(normalizedName, entity.normalizedName);
-      if (score >= .72) {
-        matches.add(
-          DuplicateMatch(
-            existingEntityId: entity.id,
-            existingDisplayName: entity.displayName,
-            reason: DuplicateMatchReason.similarName,
-            confidenceScore: score,
-          ),
-        );
+      matches[target.key] = target.match(reason, score, phone);
+    }
+
+    void exactBucket(List<_MatchTarget>? bucket, DuplicateMatchReason reason, [String? phone]) {
+      if (bucket == null) {
+        return;
+      }
+      if (bucket.length > maxExactMatchesPerRow) {
+        truncated = true;
+      }
+      for (final target in bucket.take(maxExactMatchesPerRow)) {
+        add(target, reason, reason == DuplicateMatchReason.exactE164 ? 1 : .9, phone);
       }
     }
 
-    final intraMatchesByCandidate = <String, DuplicateMatch>{};
-    for (final phone in incomingPhones) {
+    // Exact phone identity always outranks a name match, including intra-file
+    // matches. Exact fan-out is bounded as well as fuzzy work: a shared office
+    // number must not create N*M materialized matches.
+    for (final phone in incoming.phones) {
+      exactBucket(existing.byPhone[phone], DuplicateMatchReason.exactE164, phone);
       final prior = priorByPhone[phone];
       if (prior != null) {
-        intraMatchesByCandidate[prior.candidateId] = DuplicateMatch(
-          matchedCandidateId: prior.candidateId,
-          existingDisplayName: prior.row.displayName,
-          reason: DuplicateMatchReason.exactE164,
-          confidenceScore: 1,
-          matchingE164: phone,
-        );
+        add(prior, DuplicateMatchReason.exactE164, 1, phone);
       }
     }
-    final exactNamePrior = priorByName[normalizedName];
-    if (exactNamePrior != null && !intraMatchesByCandidate.containsKey(exactNamePrior.candidateId)) {
-      intraMatchesByCandidate[exactNamePrior.candidateId] = DuplicateMatch(
-        matchedCandidateId: exactNamePrior.candidateId,
-        existingDisplayName: exactNamePrior.row.displayName,
-        reason: DuplicateMatchReason.exactNormalizedName,
-        confidenceScore: .9,
-      );
+    if (normalizedName.isNotEmpty) {
+      exactBucket(existing.byName[normalizedName], DuplicateMatchReason.exactNormalizedName);
+      final prior = priorByName[normalizedName];
+      if (prior != null) {
+        add(prior, DuplicateMatchReason.exactNormalizedName, .9);
+      }
     }
-    // Generated exports and CRM snapshots often append a row/account number
-    // to a person's name. Do not turn "أحمد 1" and "أحمد 2" into a fuzzy
-    // duplicate pair; exact normalized-name matches are still handled above.
-    // Skipping fuzzy scans for digit-bearing names also keeps a 5,000-row
-    // batch bounded instead of comparing every numbered sibling.
-    if (normalizedName.isNotEmpty && !_containsDigit(normalizedName)) {
-      for (final prior in priorByNameBucket[_nameBucket(normalizedName)] ?? const <ImportCandidate>[]) {
-        if (intraMatchesByCandidate.containsKey(prior.candidateId)) {
-          continue;
-        }
-        final score = _nameSimilarity(normalizedName, ArabicTextNormalizer.normalize(prior.row.displayName));
-        if (score >= .72) {
-          intraMatchesByCandidate[prior.candidateId] = DuplicateMatch(
-            matchedCandidateId: prior.candidateId,
-            existingDisplayName: prior.row.displayName,
-            reason: DuplicateMatchReason.similarName,
-            confidenceScore: score,
-          );
-          // One strong intra-file name match is enough to require review and
-          // prevents a large file with a common Arabic prefix from becoming
-          // an O(n²) comparison.
+    void fuzzyBucket(_FuzzyBucket? bucket, String scope) {
+      if (bucket == null) {
+        return;
+      }
+      if (bucket.size > maxBucketSize) {
+        stats.skippedBuckets.add('$scope:${_nameBucket(normalizedName)}');
+        truncated = true;
+        return;
+      }
+      var compared = 0;
+      for (final target in bucket.targets) {
+        if (target.isIntraFile && target.rowIndex >= incoming.target.rowIndex) {
           break;
         }
+        if (matches.containsKey(target.key)) {
+          continue;
+        }
+        // Half the per-row budget for each scope prevents a DB bucket from
+        // starving intra-file detection. Unchecked tails require review.
+        if (compared >= maxComparisonsPerRow ~/ 2) {
+          truncated = true;
+          break;
+        }
+        compared++;
+        stats.comparisons++;
+        final score = _nameSimilarity(normalizedName, target.normalizedName);
+        if (score >= .72) {
+          add(target, DuplicateMatchReason.similarName, score);
+          if (target.isIntraFile) {
+            break;
+          }
+        }
       }
     }
-    matches.addAll(intraMatchesByCandidate.values);
-    matches.sort((a, b) {
-      final reason = _reasonRank(a.reason).compareTo(_reasonRank(b.reason));
-      return reason != 0 ? reason : b.confidenceScore.compareTo(a.confidenceScore);
-    });
-    return matches;
-  }
 
-  static String _nameBucket(String normalizedName) {
-    if (normalizedName.length <= 2) {
-      return normalizedName;
+    // Preserve the numbered-export discipline: exact keys still match, but
+    // generated numeric siblings are not treated as fuzzy duplicate names.
+    if (normalizedName.isNotEmpty && !_containsDigit(normalizedName)) {
+      final key = _nameBucket(normalizedName);
+      fuzzyBucket(existing.byNameBucket[key], 'database');
+      fuzzyBucket(fileBuckets[key], 'file');
     }
-    return normalizedName.substring(0, 2);
+    final ordered = matches.values.toList(growable: false)
+      ..sort((a, b) {
+        final reason = _reasonRank(a.reason).compareTo(_reasonRank(b.reason));
+        if (reason != 0) {
+          return reason;
+        }
+        final confidence = b.confidenceScore.compareTo(a.confidenceScore);
+        if (confidence != 0) {
+          return confidence;
+        }
+        if (a.isIntraFile != b.isIntraFile) {
+          return a.isIntraFile ? 1 : -1;
+        }
+        return (a.existingEntityId ?? a.matchedCandidateId ?? '').compareTo(
+          b.existingEntityId ?? b.matchedCandidateId ?? '',
+        );
+      });
+    return _RowMatches(ordered, truncated);
   }
 
+  static String _nameBucket(String name) => name.length <= 2 ? name : name.substring(0, 2);
   static bool _containsDigit(String value) => RegExp(r'[0-9٠-٩۰-۹]').hasMatch(value);
-
   static int _reasonRank(DuplicateMatchReason reason) => switch (reason) {
-        DuplicateMatchReason.exactE164 => 0,
-        DuplicateMatchReason.exactNormalizedName => 1,
-        DuplicateMatchReason.similarName => 2,
-      };
+    DuplicateMatchReason.exactE164 => 0,
+    DuplicateMatchReason.exactNormalizedName => 1,
+    DuplicateMatchReason.similarName => 2,
+  };
 
   static double _nameSimilarity(String a, String b) {
     if (a.isEmpty || b.isEmpty) {
@@ -944,9 +1245,8 @@ class ImportEngine {
     if (a == b) {
       return 1;
     }
-    final distance = _levenshtein(a, b);
     final longest = a.length > b.length ? a.length : b.length;
-    return longest == 0 ? 0 : 1 - (distance / longest);
+    return 1 - _levenshtein(a, b) / longest;
   }
 
   static int _levenshtein(String a, String b) {
@@ -956,13 +1256,95 @@ class ImportEngine {
       previous[0] = i + 1;
       for (var j = 0; j < b.length; j++) {
         final above = previous[j + 1];
-        final cost = a.codeUnitAt(i) == b.codeUnitAt(j) ? 0 : 1;
-        previous[j + 1] = [previous[j + 1] + 1, previous[j] + 1, diagonal + cost].reduce((x, y) => x < y ? x : y);
+        final deletion = above + 1;
+        final insertion = previous[j] + 1;
+        final substitution = diagonal + (a.codeUnitAt(i) == b.codeUnitAt(j) ? 0 : 1);
+        final best = deletion < insertion ? deletion : insertion;
+        previous[j + 1] = best < substitution ? best : substitution;
         diagonal = above;
       }
     }
     return previous.last;
   }
+}
+
+class _MatchTarget {
+  final String id;
+  final String displayName;
+  final String normalizedName;
+  final int rowIndex;
+
+  const _MatchTarget({
+    required this.id,
+    required this.displayName,
+    required this.normalizedName,
+    this.rowIndex = -1,
+  });
+
+  bool get isIntraFile => rowIndex >= 0;
+  String get key => '${isIntraFile ? 'file' : 'database'}:$id';
+
+  DuplicateMatch match(DuplicateMatchReason reason, double score, String? phone) => DuplicateMatch(
+    existingEntityId: isIntraFile ? null : id,
+    matchedCandidateId: isIntraFile ? id : null,
+    existingDisplayName: displayName,
+    reason: reason,
+    confidenceScore: score,
+    matchingE164: phone,
+  );
+}
+
+class _NormalizedImportRow {
+  final ImportContactRow row;
+  final _MatchTarget target;
+  final Set<String> phones;
+
+  _NormalizedImportRow(this.row, this.target)
+    : phones = row.phones
+          .map((phone) => phone.normalizedE164)
+          .where((phone) => phone.isNotEmpty)
+          .toSet();
+}
+
+class _FuzzyBucket {
+  final List<_MatchTarget> targets = <_MatchTarget>[];
+  int size = 0;
+
+  void add(_MatchTarget target) {
+    size++;
+    if (targets.length < ImportEngine.maxBucketSize) {
+      targets.add(target);
+    }
+  }
+}
+
+class _DuplicateIndex {
+  final byPhone = <String, List<_MatchTarget>>{};
+  final byName = <String, List<_MatchTarget>>{};
+  final byNameBucket = <String, _FuzzyBucket>{};
+
+  void add(_MatchTarget target, Set<String> phones) {
+    for (final phone in phones) {
+      byPhone.putIfAbsent(phone, () => <_MatchTarget>[]).add(target);
+    }
+    final name = target.normalizedName;
+    if (name.isNotEmpty) {
+      byName.putIfAbsent(name, () => <_MatchTarget>[]).add(target);
+      byNameBucket.putIfAbsent(ImportEngine._nameBucket(name), _FuzzyBucket.new).add(target);
+    }
+  }
+}
+
+class _ImportMatchStats {
+  int comparisons = 0;
+  final skippedBuckets = <String>{};
+}
+
+class _RowMatches {
+  final List<DuplicateMatch> matches;
+  final bool truncated;
+
+  const _RowMatches(this.matches, this.truncated);
 }
 
 extension _FirstOrNull<T> on Iterable<T> {

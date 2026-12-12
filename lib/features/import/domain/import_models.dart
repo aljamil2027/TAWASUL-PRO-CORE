@@ -305,6 +305,9 @@ class ImportCandidate {
   final ImportClassification classification;
   final List<DuplicateMatch> matches;
   final ImportDecision decision;
+  /// Some fuzzy/exact fan-out was deliberately bounded. This is never a
+  /// negative duplicate verdict: the row must be reviewed explicitly.
+  final bool matchSearchTruncated;
 
   const ImportCandidate({
     required this.candidateId,
@@ -312,6 +315,7 @@ class ImportCandidate {
     required this.classification,
     required this.matches,
     this.decision = ImportDecision.review,
+    this.matchSearchTruncated = false,
   });
 
   DuplicateMatch? get primaryMatch => matches.isEmpty ? null : matches.first;
@@ -327,6 +331,7 @@ class ImportCandidate {
       classification: classification ?? this.classification,
       matches: matches ?? this.matches,
       decision: decision ?? this.decision,
+      matchSearchTruncated: matchSearchTruncated,
     );
   }
 
@@ -336,6 +341,7 @@ class ImportCandidate {
         'classification': classification.wireValue,
         'matches': matches.map((match) => match.toJson()).toList(growable: false),
         'decision': decision.wireValue,
+        'matchSearchTruncated': matchSearchTruncated,
       };
 
   factory ImportCandidate.fromJson(Map<String, Object?> json) {
@@ -354,8 +360,64 @@ class ImportCandidate {
       classification: ImportClassificationWire.fromWire(json['classification'] as String?),
       matches: rawMatches,
       decision: ImportDecisionWire.fromWire(json['decision'] as String?),
+      matchSearchTruncated: json['matchSearchTruncated'] as bool? ?? false,
     );
   }
+}
+
+/// Counts and delta-lap timings only. Never add source labels, contact data,
+/// entity IDs, bucket keys, or exception messages to these metrics.
+class ImportAnalysisMetrics {
+  final int comparisons;
+  final int skippedBucketCount;
+  final int parseMs;
+  final int normalizeMs;
+  final int deduplicateMs;
+  final int totalMs;
+
+  const ImportAnalysisMetrics({
+    this.comparisons = 0,
+    this.skippedBucketCount = 0,
+    this.parseMs = 0,
+    this.normalizeMs = 0,
+    this.deduplicateMs = 0,
+    this.totalMs = 0,
+  });
+
+  Map<String, int> toJson() => <String, int>{
+    'comparisons': comparisons,
+    'skippedBucketCount': skippedBucketCount,
+    'parseMs': parseMs,
+    'normalizeMs': normalizeMs,
+    'deduplicateMs': deduplicateMs,
+    'totalMs': totalMs,
+  };
+
+  factory ImportAnalysisMetrics.fromJson(Map<String, Object?> json) {
+    int count(String key) => (json[key] as num?)?.toInt() ?? 0;
+    return ImportAnalysisMetrics(
+      comparisons: count('comparisons'),
+      skippedBucketCount: count('skippedBucketCount'),
+      parseMs: count('parseMs'),
+      normalizeMs: count('normalizeMs'),
+      deduplicateMs: count('deduplicateMs'),
+      totalMs: count('totalMs'),
+    );
+  }
+}
+
+/// Deliberately generous ceilings for mid-range Android devices. Tests can
+/// shorten them without changing production behavior or adding a dependency.
+class ImportTimeouts {
+  final Duration contacts;
+  final Duration snapshot;
+  final Duration analysis;
+
+  const ImportTimeouts({
+    this.contacts = const Duration(minutes: 3),
+    this.snapshot = const Duration(minutes: 3),
+    this.analysis = const Duration(minutes: 10),
+  });
 }
 
 class ImportAnalysis {
@@ -363,12 +425,14 @@ class ImportAnalysis {
   final String sourceLabel;
   final List<ImportCandidate> candidates;
   final int elapsedMilliseconds;
+  final ImportAnalysisMetrics metrics;
 
   const ImportAnalysis({
     required this.sourceType,
     required this.sourceLabel,
     required this.candidates,
     required this.elapsedMilliseconds,
+    this.metrics = const ImportAnalysisMetrics(),
   });
 
   int get totalRows => candidates.length;
@@ -413,6 +477,7 @@ class ImportAnalysis {
           .map((item) => item.candidateId == candidate.candidateId ? candidate : item)
           .toList(growable: false),
       elapsedMilliseconds: elapsedMilliseconds,
+      metrics: metrics,
     );
   }
 
@@ -425,6 +490,7 @@ class ImportAnalysis {
           .map((item) => ids.contains(item.candidateId) ? item.copyWith(decision: decision) : item)
           .toList(growable: false),
       elapsedMilliseconds: elapsedMilliseconds,
+      metrics: metrics,
     );
   }
 }
@@ -532,6 +598,13 @@ class ImportProgress {
     required this.total,
     required this.phase,
   });
+
+  String get arabicPhase => switch (phase) {
+        'parse' => 'قراءة المصدر',
+        'normalize' => 'التطبيع والفهرسة',
+        'deduplicate' => 'التحليل',
+        _ => phase,
+      };
 
   double get fraction => total == 0 ? 0 : (processed / total).clamp(0, 1).toDouble();
 }

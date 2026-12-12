@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -17,14 +18,25 @@ import '../domain/import_models.dart';
 enum _ImportFilter { all, newRecords, exactPhone, possibleDuplicate, incompletePhone, serviceCode }
 
 class ImportPage extends ConsumerStatefulWidget {
-  const ImportPage({super.key});
+  final DeviceContactsImporter deviceContacts;
+  final ImportTimeouts timeouts;
+  final ImportAnalysisWorker Function()? workerFactory;
+
+  const ImportPage({
+    super.key,
+    this.deviceContacts = const DeviceContactsImporter(),
+    this.timeouts = const ImportTimeouts(),
+    this.workerFactory,
+  });
 
   @override
   ConsumerState<ImportPage> createState() => _ImportPageState();
 }
 
 class _ImportPageState extends ConsumerState<ImportPage> {
-  final DeviceContactsImporter _deviceContacts = const DeviceContactsImporter();
+  ImportAnalysisWorker? _worker;
+  int _analysisGeneration = 0;
+  ImportSourceType? _retrySource;
   ImportAnalysis? _analysis;
   String? _jobId;
   int _step = 0;
@@ -35,12 +47,45 @@ class _ImportPageState extends ConsumerState<ImportPage> {
   bool _permissionDenied = false;
   _ImportFilter _filter = _ImportFilter.all;
 
+  bool _isCurrentAnalysis(int generation) => mounted && generation == _analysisGeneration;
+
+  void _cancelAnalysis() {
+    if (_step != 1) {
+      return;
+    }
+    _analysisGeneration++;
+    _worker?.cancel();
+    _worker = null;
+    setState(() {
+      _busy = false;
+      _step = 0;
+      _progress = null;
+      _analysis = null;
+      _jobId = null;
+      _error = null;
+      _permissionDenied = false;
+    });
+  }
+
+  @override
+  void dispose() {
+    _analysisGeneration++;
+    _worker?.cancel();
+    super.dispose();
+  }
+
   Future<void> _chooseSource(ImportSourceType sourceType) async {
     if (_busy) {
       return;
     }
+    final generation = ++_analysisGeneration;
+    final worker = widget.workerFactory?.call() ?? ImportAnalysisWorker();
+    _worker = worker;
+    _retrySource = sourceType;
     setState(() {
       _busy = true;
+      _analysis = null;
+      _jobId = null;
       _error = null;
       _permissionDenied = false;
       _filter = _ImportFilter.all;
@@ -48,81 +93,130 @@ class _ImportPageState extends ConsumerState<ImportPage> {
       _progress = const ImportProgress(processed: 0, total: 0, phase: 'جارٍ تجهيز المصدر');
     });
     try {
-      final repository = await ref.read(importRepositoryProvider.future);
-      final existing = await repository.duplicateSnapshot();
-      final defaultCountryCode = repository.defaultCountryCode;
-      ImportAnalysis analysis;
+      // Permission must precede even opening the repository: database startup
+      // and snapshot reads must never delay Android's READ_CONTACTS dialog.
+      List<DeviceContactInput>? contacts;
+      _PickedImportFile? file;
       if (sourceType == ImportSourceType.deviceContacts) {
-        final contacts = await _requestDeviceContactsPermission();
-        if (contacts == null) {
-          if (mounted) {
-            setState(() {
-              _busy = false;
-              _step = 0;
-              _progress = null;
-              _error = 'لم يتم منح صلاحية قراءة جهات الاتصال. لم يتم تغيير أي بيانات.';
-            });
-          }
+        contacts = await _requestDeviceContactsPermission(generation);
+        if (!_isCurrentAnalysis(generation)) {
           return;
         }
-        analysis = await ImportEngine.analyzeDeviceContacts(
+        if (contacts == null) {
+          worker.cancel();
+          _worker = null;
+          setState(() {
+            _busy = false;
+            _step = 0;
+            _progress = null;
+            _error = _permissionDenied
+                ? 'لم يتم منح صلاحية قراءة جهات الاتصال. لم يتم تغيير أي بيانات.'
+                : null;
+          });
+          return;
+        }
+      } else {
+        file = await _pickFile(sourceType);
+        if (!_isCurrentAnalysis(generation)) {
+          return;
+        }
+        if (file == null) {
+          _cancelAnalysis();
+          return;
+        }
+      }
+      setState(() {
+        _progress = const ImportProgress(
+          processed: 0,
+          total: 0,
+          phase: 'جارٍ قراءة لقطة التكرارات المحلية',
+        );
+      });
+      final repository = await ref
+          .read(importRepositoryProvider.future)
+          .timeout(widget.timeouts.snapshot);
+      if (!_isCurrentAnalysis(generation)) {
+        return;
+      }
+      final existing = await repository.duplicateSnapshot().timeout(widget.timeouts.snapshot);
+      if (!_isCurrentAnalysis(generation)) {
+        return;
+      }
+      void onProgress(ImportProgress progress) {
+        if (_isCurrentAnalysis(generation)) {
+          setState(() => _progress = progress);
+        }
+      }
+
+      final Future<ImportAnalysis> analysisFuture;
+      if (contacts != null) {
+        analysisFuture = ImportEngine.analyzeDeviceContacts(
           sourceLabel: sourceType.arabicLabel,
           contacts: contacts,
           existing: existing,
-          defaultCountryCode: defaultCountryCode,
+          defaultCountryCode: repository.defaultCountryCode,
+          worker: worker,
+          onProgress: onProgress,
+          timeout: widget.timeouts.analysis,
         );
       } else {
-        final file = await _pickFile(sourceType);
-        if (file == null) {
-          if (mounted) {
-            setState(() {
-              _busy = false;
-              _step = 0;
-              _progress = null;
-            });
-          }
-          return;
-        }
-        analysis = await ImportEngine.analyzeBytes(
+        analysisFuture = ImportEngine.analyzeBytes(
           sourceType: sourceType,
-          sourceLabel: file.name,
+          sourceLabel: file!.name,
           bytes: file.bytes,
           existing: existing,
-          defaultCountryCode: defaultCountryCode,
+          defaultCountryCode: repository.defaultCountryCode,
+          worker: worker,
+          onProgress: onProgress,
+          timeout: widget.timeouts.analysis,
         );
       }
-      final jobId = await repository.createPreviewJob(analysis);
-      if (!mounted) {
+      final analysis = await analysisFuture.timeout(widget.timeouts.analysis);
+      if (!_isCurrentAnalysis(generation)) {
         return;
       }
+      _worker = null;
+      // The cancellable read-only phase is over. Remove its Cancel action
+      // BEFORE beginning the existing atomic preview transaction. Cancellation
+      // during contacts/snapshot/worker analysis can therefore write no rows.
       setState(() {
         _analysis = analysis;
-        _jobId = jobId;
         _step = 2;
-        _busy = false;
         _progress = ImportProgress(
           processed: analysis.totalRows,
           total: analysis.totalRows,
-          phase: 'اكتمل التحليل محلياً خلال ${(analysis.elapsedMilliseconds / 1000).toStringAsFixed(1)} ثانية',
+          phase:
+              'اكتمل التحليل محلياً خلال ${(analysis.elapsedMilliseconds / 1000).toStringAsFixed(1)} ثانية',
         );
+      });
+      final jobId = await repository.createPreviewJob(analysis);
+      if (!_isCurrentAnalysis(generation)) {
+        return;
+      }
+      setState(() {
+        _jobId = jobId;
+        _busy = false;
       });
       ref.invalidate(importJobsProvider);
       ref.invalidate(pendingDuplicateCountProvider);
     } catch (error) {
-      if (!mounted) {
+      worker.cancel();
+      if (!_isCurrentAnalysis(generation)) {
         return;
       }
+      _worker = null;
       setState(() {
         _busy = false;
         _step = 0;
-        _permissionDenied = sourceType == ImportSourceType.deviceContacts;
-        _error = _friendlyError(error);
+        _analysis = null;
+        _jobId = null;
+        _error = error is ImportAnalysisCancelled ? null : _friendlyError(error);
         _progress = null;
       });
     }
   }
 
-  Future<List<DeviceContactInput>?> _requestDeviceContactsPermission() async {
+  Future<List<DeviceContactInput>?> _requestDeviceContactsPermission(int generation) async {
     final proceed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -143,29 +237,18 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         ],
       ),
     );
-    if (proceed != true) {
+    if (proceed != true || !_isCurrentAnalysis(generation)) {
       return null;
     }
-    if (mounted) {
-      setState(() {
-        _progress = const ImportProgress(
-          processed: 0,
-          total: 0,
-          phase: 'قراءة جهات اتصال الجهاز عبر القناة الأصلية',
-        );
-      });
-    }
-    final contacts = await _deviceContacts.readContacts();
-    if (contacts != null && mounted) {
-      setState(() {
-        _progress = ImportProgress(
-          processed: contacts.length,
-          total: contacts.length,
-          phase: 'اكتملت قراءة ${contacts.length} جهة اتصال؛ جارٍ التطبيع والتحليل',
-        );
-      });
-    }
-    if (contacts == null && mounted) {
+    setState(() {
+      _progress = const ImportProgress(
+        processed: 0,
+        total: 0,
+        phase: 'قراءة جهات اتصال الجهاز عبر القناة الأصلية',
+      );
+    });
+    final contacts = await widget.deviceContacts.readContacts().timeout(widget.timeouts.contacts);
+    if (_isCurrentAnalysis(generation) && contacts == null) {
       setState(() => _permissionDenied = true);
     }
     return contacts;
@@ -181,12 +264,12 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         ImportSourceType.deviceContacts => const <String>[],
       },
       withData: true,
-    );
+    ).timeout(widget.timeouts.contacts);
     if (result == null || result.files.isEmpty) {
       return null;
     }
     final file = result.files.single;
-    final bytes = file.bytes ?? (file.path == null ? null : await File(file.path!).readAsBytes());
+    final bytes = file.bytes ?? (file.path == null ? null : await File(file.path!).readAsBytes().timeout(widget.timeouts.contacts));
     if (bytes == null || bytes.isEmpty) {
       throw StateError('تعذر قراءة الملف المحدد.');
     }
@@ -194,6 +277,9 @@ class _ImportPageState extends ConsumerState<ImportPage> {
   }
 
   String _friendlyError(Object error) {
+    if (error is TimeoutException) {
+      return 'انتهت مهلة تجهيز الاستيراد. لم يتم تغيير أي بيانات. اضغط إعادة المحاولة.';
+    }
     final message = error.toString().replaceFirst(RegExp(r'^Bad state:\s*'), '').trim();
     return message.isEmpty ? 'تعذر إكمال العملية محلياً.' : message;
   }
@@ -471,6 +557,15 @@ class _ImportPageState extends ConsumerState<ImportPage> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: <Widget>[
                           Text(_error!),
+                          if (_step == 0 && _retrySource != null) ...<Widget>[
+                            const SizedBox(height: 10),
+                            OutlinedButton.icon(
+                              key: const ValueKey<String>('import-analysis-retry'),
+                              onPressed: _busy ? null : () => _chooseSource(_retrySource!),
+                              icon: const Icon(Icons.refresh),
+                              label: const Text('إعادة المحاولة'),
+                            ),
+                          ],
                           if (_permissionDenied) ...<Widget>[
                             const SizedBox(height: 10),
                             OutlinedButton.icon(
@@ -486,7 +581,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
                 ],
                 const SizedBox(height: 16),
                 if (_step == 0) _SourceChooser(onChoose: _chooseSource),
-                if (_step == 1) _ProgressCard(progress: _progress, busy: _busy),
+                if (_step == 1) _ProgressCard(progress: _progress, busy: _busy, onCancel: _cancelAnalysis),
                 if (_step == 2 && analysis != null) ...<Widget>[
                   _AnalysisSummary(analysis: analysis, progress: _progress),
                   const SizedBox(height: 12),
@@ -626,7 +721,9 @@ class _ProgressCard extends StatelessWidget {
   final ImportProgress? progress;
   final bool busy;
 
-  const _ProgressCard({required this.progress, required this.busy});
+  final VoidCallback? onCancel;
+
+  const _ProgressCard({required this.progress, required this.busy, this.onCancel});
 
   @override
   Widget build(BuildContext context) {
@@ -637,19 +734,40 @@ class _ProgressCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            Text(value?.phase ?? 'جارٍ التحليل داخل Isolate', style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              value?.arabicPhase ?? 'جارٍ التحليل محلياً',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 14),
-            LinearProgressIndicator(value: value == null || value.total == 0 ? null : value.fraction),
+            LinearProgressIndicator(
+              value: value == null || value.total == 0 ? null : value.fraction,
+            ),
             const SizedBox(height: 10),
-            Text(value == null || value.total == 0 ? 'تحليل وتنظيف البيانات بعيداً عن واجهة المستخدم…' : '${value.processed} / ${value.total}'),
+            if (value == null || value.total == 0)
+              const Text('تحليل وتنظيف البيانات بعيداً عن واجهة المستخدم…')
+            else
+              LtrText('${_formatCount(value.processed)} / ${_formatCount(value.total)}'),
             if (busy) const SizedBox(height: 16),
-            if (busy) const Text('لا تغلق التطبيق أثناء تجهيز المعاينة.'),
+            if (busy && onCancel != null) ...<Widget>[
+              const Text('يمكنك إلغاء التحليل دون تغيير أي بيانات.'),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                key: const ValueKey<String>('import-analysis-cancel'),
+                onPressed: onCancel,
+                icon: const Icon(Icons.close),
+                label: const Text('إلغاء'),
+              ),
+            ] else if (busy)
+              const Text('لا تغلق التطبيق أثناء تجهيز المعاينة.'),
           ],
         ),
       ),
     );
   }
 }
+
+String _formatCount(int value) =>
+    value.toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+(?!\d))'), (match) => '${match[1]},');
 
 class _AnalysisSummary extends StatelessWidget {
   final ImportAnalysis analysis;
@@ -972,6 +1090,10 @@ class _CandidateCard extends StatelessWidget {
   }
 
   String _decisionHint() {
+    if (candidate.matchSearchTruncated) {
+      return 'بلغت مجموعة الأسماء أو احتمالات التطابق الحد الآمن للفحص؛ '
+          'لم تُفحص كل الاحتمالات. المراجعة اليدوية مطلوبة قبل الإنشاء أو التخطي أو الدمج.';
+    }
     return switch (candidate.classification) {
       ImportClassification.newRecord => 'لا يوجد تطابق؛ سيُنشأ سجل جديد إذا أبقيت القرار المقترح.',
       ImportClassification.exactPhone || ImportClassification.possibleDuplicate =>

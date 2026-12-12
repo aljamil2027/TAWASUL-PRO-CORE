@@ -65,29 +65,39 @@ class ImportRepository {
       where: 'is_archived = 0 AND merged_into_entity_id IS NULL',
       orderBy: 'updated_at_utc DESC',
     );
-    final result = <ExistingEntityForDuplicate>[];
-    for (final entity in entities) {
-      final phoneRows = await database.query(
-        'entity_phones',
-        columns: <String>['normalized_e164'],
-        where: 'entity_id = ? AND is_active = 1',
-        whereArgs: <Object?>[entity['id']],
-      );
-      result.add(
-        ExistingEntityForDuplicate(
-          id: entity['id'] as String,
-          displayName: entity['display_name'] as String? ?? '',
-          normalizedName: ArabicTextNormalizer.normalize(
-            entity['search_normalized'] as String? ?? entity['display_name'] as String? ?? '',
-          ),
-          normalizedPhones: phoneRows
-              .map((row) => row['normalized_e164'] as String? ?? '')
-              .where((phone) => phone.isNotEmpty)
-              .toList(growable: false),
-        ),
-      );
+    if (entities.isEmpty) {
+      return const <ExistingEntityForDuplicate>[];
     }
-    return result;
+    // Exactly two bulk reads, independent of entity count. Keep B2's filter
+    // on BOTH reads: phones belonging to archived/absorbed entities must not
+    // leak back into the detector through a broader phone snapshot.
+    final phoneRows = await database.rawQuery(
+      'SELECT p.entity_id, p.normalized_e164 '
+      'FROM entity_phones p INNER JOIN entities e ON e.id = p.entity_id '
+      'WHERE p.is_active = 1 AND e.is_archived = 0 '
+      'AND e.merged_into_entity_id IS NULL '
+      'ORDER BY p.entity_id, p.position, p.rowid',
+    );
+    final phonesByEntity = <String, List<String>>{};
+    for (final phoneRow in phoneRows) {
+      final phone = phoneRow['normalized_e164'] as String? ?? '';
+      if (phone.isNotEmpty) {
+        phonesByEntity.putIfAbsent(phoneRow['entity_id'] as String, () => <String>[]).add(phone);
+      }
+    }
+    return entities
+        .map((entity) {
+          final id = entity['id'] as String;
+          return ExistingEntityForDuplicate(
+            id: id,
+            displayName: entity['display_name'] as String? ?? '',
+            normalizedName: ArabicTextNormalizer.normalize(
+              entity['search_normalized'] as String? ?? entity['display_name'] as String? ?? '',
+            ),
+            normalizedPhones: phonesByEntity[id] ?? const <String>[],
+          );
+        })
+        .toList(growable: false);
   }
 
   Future<String> createPreviewJob(ImportAnalysis analysis) async {
