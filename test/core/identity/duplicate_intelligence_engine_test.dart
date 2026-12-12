@@ -49,6 +49,51 @@ void main() {
     expect(actualPairs.intersection(expectedPairs).length / expectedPairs.length, greaterThanOrEqualTo(0.95));
   });
 
+  test('planted duplicate recall reports Tier 1 and Tier 2 values', () async {
+    const engine = DuplicateIntelligenceEngine();
+    final inputs = <DuplicateCandidateInput>[];
+    final expectedTier1 = <String>{};
+    final expectedTier2 = <String>{};
+    for (var index = 0; index < 50; index++) {
+      final suffix = index.toString().padLeft(3, '0');
+      final exactA = 'tier1-a-$suffix';
+      final exactB = 'tier1-b-$suffix';
+      inputs.add(DuplicateCandidateInput(
+        id: exactA,
+        displayName: 'Exact Phone Contact A $suffix',
+        normalizedPhones: <String>['+96777000${index.toString().padLeft(6, '0')}'],
+      ));
+      inputs.add(DuplicateCandidateInput(
+        id: exactB,
+        displayName: 'Exact Phone Contact B $suffix',
+        normalizedPhones: <String>['+96777000${index.toString().padLeft(6, '0')}'],
+      ));
+      expectedTier1.add('$exactA/$exactB');
+
+      final nameA = 'tier2-a-$suffix';
+      final nameB = 'tier2-b-$suffix';
+      inputs.add(DuplicateCandidateInput(id: nameA, displayName: 'RecallPair${suffix}Alpha'));
+      inputs.add(DuplicateCandidateInput(id: nameB, displayName: 'RecallPair${suffix}Alphb'));
+      expectedTier2.add('$nameA/$nameB');
+    }
+
+    final result = await engine.analyze(inputs);
+    final tier1Pairs = result.candidates
+        .where((candidate) => candidate.tier == DuplicateTier.tier1ExactPhone)
+        .map((candidate) => '${candidate.firstEntityId}/${candidate.secondEntityId}')
+        .toSet();
+    final tier2Pairs = result.candidates
+        .where((candidate) => candidate.tier == DuplicateTier.tier2NameReview)
+        .map((candidate) => '${candidate.firstEntityId}/${candidate.secondEntityId}')
+        .toSet();
+    final tier1Recall = tier1Pairs.intersection(expectedTier1).length;
+    final tier2Recall = tier2Pairs.intersection(expectedTier2).length;
+    expect(tier1Recall, expectedTier1.length);
+    expect(tier2Recall, expectedTier2.length);
+    // ignore: avoid_print
+    print('DUPLICATE_RECALL tier1=$tier1Recall/${expectedTier1.length} tier2=$tier2Recall/${expectedTier2.length}');
+  });
+
   test('oversized buckets are counted without returning identifying text', () async {
     const engine = DuplicateIntelligenceEngine();
     final input = List<DuplicateCandidateInput>.generate(
@@ -65,38 +110,46 @@ void main() {
     expect(result.toString(), isNot(contains('Synthetic Block Name')));
   });
 
-  test('bounded deterministic scale counts and median ratio', () async {
+  test('skewed deterministic scale reports bounded comparisons and median ratio', () async {
     const engine = DuplicateIntelligenceEngine();
-    Future<(int, int)> measure(int length) async {
+    Future<(int, int, int)> measure(int length) async {
+      final denseCount = (length * 7) ~/ 10;
       final input = List<DuplicateCandidateInput>.generate(
         length,
         (index) => DuplicateCandidateInput(
-          id: 'entity-$index',
-          displayName: 'SyntheticName${index.toString().padLeft(5, '0')}',
+          id: 'skew-entity-$index',
+          displayName: index < denseCount
+              ? 'Synthetic Common Household'
+              : 'SyntheticDistinct${index.toString().padLeft(5, '0')}',
           normalizedPhones: <String>['+967${index.toString().padLeft(9, '0')}'],
         ),
         growable: false,
       );
       final durations = <int>[];
       var comparisons = 0;
+      var skippedBucketCount = 0;
       for (var repetition = 0; repetition < 3; repetition++) {
         final stopwatch = Stopwatch()..start();
         final result = await engine.analyze(input);
         stopwatch.stop();
         durations.add(stopwatch.elapsedMilliseconds);
         comparisons = result.fineGrainedComparisons;
+        skippedBucketCount = result.skippedBucketCount;
         expect(comparisons, lessThanOrEqualTo(40 * length));
+        expect(skippedBucketCount, greaterThan(0));
       }
       durations.sort();
-      return (comparisons, durations[1]);
+      return (comparisons, skippedBucketCount, durations[1]);
     }
 
     final fiveThousand = await measure(5000);
     final tenThousand = await measure(10000);
     // ignore: avoid_print
-    print('DUPLICATE_SCALE comparisons_5000=${fiveThousand.$1} comparisons_10000=${tenThousand.$1} median_ms_5000=${fiveThousand.$2} median_ms_10000=${tenThousand.$2}');
-    if (fiveThousand.$2 >= 50 && tenThousand.$2 >= 50) {
-      expect(tenThousand.$2 / fiveThousand.$2, lessThan(3.0));
+    print(
+      'DUPLICATE_SKEW_SCALE N=5000 comparisons=${fiveThousand.$1} skippedBucketCount=${fiveThousand.$2} median_ms=${fiveThousand.$3} N=10000 comparisons=${tenThousand.$1} skippedBucketCount=${tenThousand.$2} median_ms=${tenThousand.$3}',
+    );
+    if (fiveThousand.$3 >= 50 && tenThousand.$3 >= 50) {
+      expect(tenThousand.$3 / fiveThousand.$3, lessThan(3.0));
     }
   });
 }

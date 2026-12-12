@@ -140,10 +140,22 @@ jobs:
             details=${details//$'\n'/'%0A'}
             echo "::error file=test/widget_test.dart,line=1,title=flutter test diagnostics::${details}"
           fi
-          scale_line="$(grep -oE 'DUPLICATE_SCALE comparisons_5000=[0-9]+ comparisons_10000=[0-9]+ median_ms_5000=[0-9]+ median_ms_10000=[0-9]+' /tmp/flutter-test.log | tail -n 1 || true)"
-          if [[ -n "$scale_line" ]]; then
-            echo "::notice title=Duplicate scale benchmark::${scale_line}"
+          scale_line="$(grep -oE 'DUPLICATE_SKEW_SCALE N=5000 comparisons=[0-9]+ skippedBucketCount=[0-9]+ median_ms=[0-9]+ N=10000 comparisons=[0-9]+ skippedBucketCount=[0-9]+ median_ms=[0-9]+' /tmp/flutter-test.log | tail -n 1 || true)"
+          migration_line="$(grep -oE 'SPRINT2_MIGRATION entities=[0-9]+ phones=[0-9]+ idempotent=(true|false) integrity_check=[^[:space:]]+' /tmp/flutter-test.log | tail -n 1 || true)"
+          recall_line="$(grep -oE 'DUPLICATE_RECALL tier1=[0-9]+/[0-9]+ tier2=[0-9]+/[0-9]+' /tmp/flutter-test.log | tail -n 1 || true)"
+          for evidence in "$scale_line" "$migration_line" "$recall_line"; do
+            if [[ -n "$evidence" ]]; then
+              echo "::notice title=Sprint 2 test evidence::${evidence}"
+            fi
+          done
+          if [[ "$status" -eq 0 ]]; then
+            echo '::notice title=Flutter test summary::flutter test --reporter expanded passed (exit=0)'
+          else
+            echo "::notice title=Flutter test summary::flutter test --reporter expanded failed (exit=${status})"
           fi
+          while IFS= read -r evidence; do
+            [[ -z "$evidence" ]] || echo "::notice title=Flutter passing test line::${evidence}"
+          done < <(tr '\r' '\n' < /tmp/flutter-test.log | grep -E 'test/(core/phone/phone_intelligence_engine_test.dart: D1b totality|core/identity/soft_merge_repository_test.dart: (merge and clean undo|revision conflict)|core/identity/soft_merge_visibility_test.dart: soft-merged rows|core/import/import_rollback_soft_merge_guard_test.dart: rollback refuses|core/identity/revision_mutators_test.dart: each entity and phone mutator|core/identity/duplicate_intelligence_engine_test.dart: planted duplicate recall)' | tail -n 7)
           exit "$status"
 
       - name: Report host test failures
