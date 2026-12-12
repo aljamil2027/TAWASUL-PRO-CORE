@@ -26,6 +26,7 @@ class IdentityRepository {
     final where = <String>[];
     final args = <Object?>[];
 
+    where.add('entities.merged_into_entity_id IS NULL');
     if (!includeArchived) {
       where.add('entities.is_archived = 0');
     }
@@ -71,7 +72,7 @@ class IdentityRepository {
   Future<EntityRecord?> findById(String id) async {
     final rows = await database.query(
       'entities',
-      where: 'id = ?',
+      where: 'id = ? AND merged_into_entity_id IS NULL',
       whereArgs: <Object?>[id],
       limit: 1,
     );
@@ -93,7 +94,7 @@ class IdentityRepository {
 
   Future<int> count({bool includeArchived = false}) async {
     final rows = await database.rawQuery(
-      'SELECT COUNT(*) AS count FROM entities WHERE is_archived = ? OR ? = 1',
+      'SELECT COUNT(*) AS count FROM entities WHERE merged_into_entity_id IS NULL AND (is_archived = ? OR ? = 1)',
       <Object?>[includeArchived ? 1 : 0, includeArchived ? 1 : 0],
     );
     return (rows.single['count'] as int?) ?? 0;
@@ -218,7 +219,7 @@ class IdentityRepository {
 
   Future<EntityPhoneRecord?> findPhoneOwner(String normalizedE164) async {
     final rows = await database.rawQuery(
-      '''SELECT entity_phones.*, entities.display_name FROM entity_phones INNER JOIN entities ON entities.id = entity_phones.entity_id WHERE entity_phones.normalized_e164 = ? AND entity_phones.is_active = 1 LIMIT 1''',
+      '''SELECT entity_phones.*, entities.display_name FROM entity_phones INNER JOIN entities ON entities.id = entity_phones.entity_id WHERE entity_phones.normalized_e164 = ? AND entity_phones.is_active = 1 AND entities.merged_into_entity_id IS NULL LIMIT 1''',
       <Object?>[normalizedE164],
     );
     return rows.isEmpty ? null : _phoneFromRow(rows.single);
@@ -233,7 +234,7 @@ class IdentityRepository {
     final now = _utcNow();
     await database.transaction<void>((transaction) async {
       final phoneRows = await transaction.rawQuery(
-        '''SELECT entity_phones.*, entities.display_name AS previous_display_name FROM entity_phones INNER JOIN entities ON entities.id = entity_phones.entity_id WHERE entity_phones.id = ? AND entity_phones.is_active = 1 LIMIT 1''',
+        '''SELECT entity_phones.*, entities.display_name AS previous_display_name FROM entity_phones INNER JOIN entities ON entities.id = entity_phones.entity_id WHERE entity_phones.id = ? AND entity_phones.is_active = 1 AND entities.merged_into_entity_id IS NULL LIMIT 1''',
         <Object?>[phoneId],
       );
       if (phoneRows.isEmpty) {
@@ -243,7 +244,7 @@ class IdentityRepository {
       final targetRows = await transaction.query(
         'entities',
         columns: <String>['display_name'],
-        where: 'id = ?',
+        where: 'id = ? AND merged_into_entity_id IS NULL',
         whereArgs: <Object?>[toEntityId],
         limit: 1,
       );
@@ -360,10 +361,12 @@ class IdentityRepository {
   }
 
   Future<List<TimelineEventRecord>> timelineFor(String entityId) async {
+    final ids = await _historyEntityIds(entityId);
+    final placeholders = List<String>.filled(ids.length, '?').join(', ');
     final rows = await database.query(
       'timeline_events',
-      where: 'entity_id = ?',
-      whereArgs: <Object?>[entityId],
+      where: 'entity_id IN ($placeholders)',
+      whereArgs: ids,
       orderBy: 'occurred_at_utc DESC, recorded_at_utc DESC',
     );
     return rows.map(_eventFromRow).toList(growable: false);
@@ -372,16 +375,19 @@ class IdentityRepository {
   Future<List<TimelineEventRecord>> timelineAll() async {
     final rows = await database.query(
       'timeline_events',
+      where: 'entity_id IN (SELECT id FROM entities WHERE merged_into_entity_id IS NULL)',
       orderBy: 'occurred_at_utc DESC, recorded_at_utc DESC',
     );
     return rows.map(_eventFromRow).toList(growable: false);
   }
 
   Future<List<PhoneOwnershipHistoryRecord>> ownershipHistoryFor(String entityId) async {
+    final ids = await _historyEntityIds(entityId);
+    final placeholders = List<String>.filled(ids.length, '?').join(', ');
     final rows = await database.query(
       'phone_ownership_history',
-      where: 'entity_id = ?',
-      whereArgs: <Object?>[entityId],
+      where: 'entity_id IN ($placeholders)',
+      whereArgs: ids,
       orderBy: 'changed_at_utc DESC',
     );
     return rows.map(_historyFromRow).toList(growable: false);
@@ -389,10 +395,12 @@ class IdentityRepository {
 
   /// Full immutable trust audit for one contact, newest first.
   Future<List<TrustHistoryRecord>> trustHistoryFor(String entityId) async {
+    final ids = await _historyEntityIds(entityId);
+    final placeholders = List<String>.filled(ids.length, '?').join(', ');
     final rows = await database.query(
       'contact_trust_history',
-      where: 'entity_id = ?',
-      whereArgs: <Object?>[entityId],
+      where: 'entity_id IN ($placeholders)',
+      whereArgs: ids,
       orderBy: 'changed_at DESC, rowid DESC',
     );
     return rows.map(_trustHistoryFromRow).toList(growable: false);
@@ -640,10 +648,12 @@ class IdentityRepository {
   Future<List<PhoneIdentityHistoryRecord>> phoneIdentityHistoryFor(
     String entityId,
   ) async {
+    final ids = await _historyEntityIds(entityId);
+    final placeholders = List<String>.filled(ids.length, '?').join(', ');
     final rows = await database.query(
       'phone_identity_history',
-      where: 'current_entity_id = ? OR previous_entity_id = ?',
-      whereArgs: <Object?>[entityId, entityId],
+      where: 'current_entity_id IN ($placeholders) OR previous_entity_id IN ($placeholders)',
+      whereArgs: <Object?>[...ids, ...ids],
       orderBy: 'changed_at DESC, rowid DESC',
     );
     return rows.map(_phoneIdentityFromRow).toList(growable: false);
@@ -660,6 +670,30 @@ class IdentityRepository {
       orderBy: 'changed_at DESC, rowid DESC',
     );
     return rows.map(_phoneIdentityFromRow).toList(growable: false);
+  }
+
+  Future<List<String>> _historyEntityIds(String entityId) async {
+    final rows = await database.query(
+      'entities',
+      columns: <String>['merged_into_entity_id'],
+      where: 'id = ?',
+      whereArgs: <Object?>[entityId],
+      limit: 1,
+    );
+    final survivorId = rows.isNotEmpty && rows.single['merged_into_entity_id'] is String
+        ? rows.single['merged_into_entity_id'] as String
+        : entityId;
+    final absorbedRows = await database.query(
+      'contact_merge_history',
+      columns: <String>['absorbed_entity_id'],
+      where: 'survivor_entity_id = ? AND undone_at_utc IS NULL',
+      whereArgs: <Object?>[survivorId],
+      orderBy: 'merged_at_utc ASC',
+    );
+    return <String>{
+      survivorId,
+      ...absorbedRows.map((row) => row['absorbed_entity_id'] as String),
+    }.toList(growable: false);
   }
 
   Future<List<EntityRecord>> _recordsFromRows(List<Map<String, Object?>> rows) async {

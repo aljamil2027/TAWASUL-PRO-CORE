@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/app_providers.dart';
 import '../../../core/ui/ltr_text.dart';
 import '../domain/triage_models.dart';
+import 'phone_sorting_center_page.dart';
 
 /// مركز فرز الأرقام — review, normalize, promote, or bulk-delete numbers
 /// flagged during VCF, CSV, XLSX, and device-contact imports.
@@ -67,6 +68,63 @@ class _NumberTriagePageState extends ConsumerState<NumberTriagePage> {
     }
   }
 
+  Future<void> _linkToExisting(NumberTriageItem item) async {
+    final database = await ref.read(encryptedDatabaseProvider.future);
+    final rows = (await database.database.rawQuery(
+      "SELECT id, display_name FROM entities WHERE is_archived = 0 AND merged_into_entity_id IS NULL ORDER BY display_name COLLATE NOCASE LIMIT 500",
+    )).cast<Map<String, Object?>>();
+    if (rows.isEmpty || !mounted) {
+      setState(() => _message = 'لا توجد جهات اتصال نشطة للربط.');
+      return;
+    }
+    String? selectedId;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, updateDialog) => AlertDialog(
+          title: const Text('ربط الرقم بشخص موجود'),
+          content: DropdownButtonFormField<String>(
+            initialValue: selectedId,
+            decoration: const InputDecoration(labelText: 'الشخص'),
+            items: rows.map((row) => DropdownMenuItem<String>(
+              value: row['id'] as String,
+              child: Text(row['display_name'] as String? ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
+            )).toList(growable: false),
+            onChanged: (value) => updateDialog(() => selectedId = value),
+          ),
+          actions: <Widget>[
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('إلغاء')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('ربط')),
+          ],
+        ),
+      ),
+    );
+    if (accepted != true || selectedId == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final repository = await ref.read(numberTriageRepositoryProvider.future);
+      await repository.linkToExisting(
+        item.id,
+        selectedId!,
+        editedRawNumber: _editedNumbers[item.id],
+      );
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _selectedIds.remove(item.id);
+        _editedNumbers.remove(item.id);
+        _message = 'تم ربط الرقم بالشخص المحدد مع حفظ سجل الملكية والهوية.';
+      });
+      ref.invalidate(triageItemsProvider(_filter));
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _message = error.toString();
+      });
+    }
+  }
+
   Future<void> _deleteSelected() async {
     if (_busy || _selectedIds.isEmpty) {
       return;
@@ -122,7 +180,18 @@ class _NumberTriagePageState extends ConsumerState<NumberTriagePage> {
   Widget build(BuildContext context) {
     final items = ref.watch(triageItemsProvider(_filter));
     return Scaffold(
-      appBar: AppBar(title: const Text('مركز فرز الأرقام')),
+      appBar: AppBar(
+        title: const Text('مركز فرز الأرقام'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: 'فرز أرقام جهات الاتصال المحفوظة',
+            icon: const Icon(Icons.manage_search),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const PhoneSortingCenterPage()),
+            ),
+          ),
+        ],
+      ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -188,6 +257,7 @@ class _NumberTriagePageState extends ConsumerState<NumberTriagePage> {
                       },
                       onNumberChanged: (value) => _editedNumbers[item.id] = value,
                       onPromote: () => _promote(item),
+                      onLink: () => _linkToExisting(item),
                     );
                   },
                 );
@@ -224,6 +294,7 @@ class _TriageCard extends StatelessWidget {
   final ValueChanged<bool?> onSelected;
   final ValueChanged<String> onNumberChanged;
   final VoidCallback onPromote;
+  final VoidCallback onLink;
 
   const _TriageCard({
     required this.item,
@@ -233,6 +304,7 @@ class _TriageCard extends StatelessWidget {
     required this.onSelected,
     required this.onNumberChanged,
     required this.onPromote,
+    required this.onLink,
   });
 
   @override
@@ -245,7 +317,11 @@ class _TriageCard extends StatelessWidget {
           children: <Widget>[
             Row(
               children: <Widget>[
-                Checkbox(value: selected, onChanged: busy ? null : onSelected),
+                Checkbox(
+                  key: ValueKey<String>('triage-select-${item.id}'),
+                  value: selected,
+                  onChanged: busy ? null : onSelected,
+                ),
                 Expanded(
                   child: Text(
                     item.displayName.isEmpty ? 'بدون اسم' : item.displayName,
@@ -284,13 +360,21 @@ class _TriageCard extends StatelessWidget {
               onChanged: onNumberChanged,
             ),
             const SizedBox(height: 8),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: OutlinedButton.icon(
-                onPressed: busy ? null : onPromote,
-                icon: const Icon(Icons.person_add_alt_1_outlined),
-                label: const Text('ترقية'),
-              ),
+            Wrap(
+              spacing: 8,
+              children: <Widget>[
+                OutlinedButton.icon(
+                  key: ValueKey<String>('triage-promote-${item.id}'),
+                  onPressed: busy ? null : onPromote,
+                  icon: const Icon(Icons.person_add_alt_1_outlined),
+                  label: const Text('ترقية'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: busy ? null : onLink,
+                  icon: const Icon(Icons.link),
+                  label: const Text('ربط بشخص موجود'),
+                ),
+              ],
             ),
           ],
         ),

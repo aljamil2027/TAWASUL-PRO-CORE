@@ -32,7 +32,7 @@ class SqlcipherClassificationRepository implements ClassificationRepository {
 
   @override
   Future<List<WorkshopContact>> list(WorkshopFilter filter) async {
-    final where = <String>['e.is_archived = 0'];
+    final where = <String>['e.is_archived = 0', 'e.merged_into_entity_id IS NULL'];
     final args = <Object?>[];
     switch (filter.scope) {
       case WorkshopScope.all:

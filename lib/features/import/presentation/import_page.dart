@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/app_providers.dart';
 import '../../../core/ui/ltr_text.dart';
 import '../../classification/presentation/classification_workshop_page.dart';
+import '../../contacts/presentation/duplicate_intelligence_page.dart';
 import '../../triage/presentation/number_triage_page.dart';
 import '../data/app_settings_launcher.dart';
 import '../data/device_contacts_importer.dart';
@@ -1107,48 +1108,9 @@ class ImportHistorySection extends ConsumerWidget {
   }
 }
 
-class DuplicateReviewPage extends ConsumerWidget {
+class DuplicateReviewPage extends StatelessWidget {
   const DuplicateReviewPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('مراجعة التكرارات')),
-      body: FutureBuilder<List<Map<String, Object?>>>(
-        future: _pendingRows(ref),
-        builder: (context, snapshot) {
-          if (!snapshot.hasData) {
-            if (snapshot.hasError) {
-              return Center(child: Text(snapshot.error.toString()));
-            }
-            return const Center(child: CircularProgressIndicator());
-          }
-          final rows = snapshot.data!;
-          if (rows.isEmpty) {
-            return const Center(child: Text('لا توجد تكرارات معلقة.'));
-          }
-          return ListView.separated(
-            padding: const EdgeInsets.all(20),
-            itemCount: rows.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 8),
-            itemBuilder: (context, index) {
-              final row = rows[index];
-              return Card(
-                child: ListTile(
-                  title: Text(row['source_candidate_id'] as String? ?? 'عنصر مستورد'),
-                  subtitle: Text('${row['match_reason']} • ${(row['confidence_score'] as num?)?.toStringAsFixed(2) ?? '0'}'),
-                  trailing: Text(row['status'] as String? ?? 'pending'),
-                ),
-              );
-            },
-          );
-        },
-      ),
-    );
-  }
-
-  Future<List<Map<String, Object?>>> _pendingRows(WidgetRef ref) async {
-    final database = await ref.read(encryptedDatabaseProvider.future);
-    return database.database.query('duplicate_candidates', where: 'status = ?', whereArgs: <Object?>['pending'], orderBy: 'created_at_utc DESC');
-  }
+  Widget build(BuildContext context) => const DuplicateIntelligencePage();
 }

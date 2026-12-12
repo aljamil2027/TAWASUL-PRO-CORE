@@ -235,6 +235,25 @@ CREATE INDEX IF NOT EXISTS idx_contact_aliases_entity
 ON contact_aliases(entity_id, recorded_at DESC)
 ''';
 
+  static const createContactMergeHistorySql = '''
+CREATE TABLE IF NOT EXISTS contact_merge_history (
+  merge_id TEXT PRIMARY KEY,
+  survivor_entity_id TEXT NOT NULL,
+  absorbed_entity_id TEXT NOT NULL,
+  merged_at_utc TEXT NOT NULL,
+  survivor_post_merge_revision INTEGER NOT NULL,
+  absorbed_post_merge_revision INTEGER NOT NULL,
+  snapshot_json TEXT NOT NULL,
+  undone_at_utc TEXT,
+  restore_summary_json TEXT NOT NULL DEFAULT ''
+)
+''';
+
+  static const createContactMergeHistoryIndexSql = '''
+CREATE INDEX IF NOT EXISTS idx_contact_merge_history_entities
+ON contact_merge_history(survivor_entity_id, absorbed_entity_id, undone_at_utc)
+''';
+
   /// Sprint 1 — historical ownership of a phone number across contacts.
   ///
   /// Keyed by the normalized number so a multi-year chain
@@ -619,6 +638,7 @@ END
     await createImportSchema(database);
     await createWorkflowSchema(database);
     await ensureContactIntelligenceSchema(database);
+    await ensureSoftMergeSchema(database);
   }
 
   static Future<void> createLegacyV1(Database database) async {
@@ -732,6 +752,27 @@ END
 
   static Future<void> ensureWorkflowSchema(dynamic database) async {
     await createWorkflowSchema(database);
+  }
+
+  /// Additive Sprint 2 soft-merge schema. Call from the database create/upgrade
+  /// transaction; existing tables and rows are never rebuilt or removed.
+  static Future<void> ensureSoftMergeSchema(dynamic database) async {
+    final entityColumns = (await database.rawQuery('PRAGMA table_info(entities)') as List)
+        .cast<Map<String, Object?>>();
+    final hasMergedInto = entityColumns.any(
+      (column) => column['name'] == 'merged_into_entity_id',
+    );
+    if (!hasMergedInto) {
+      await database.execute(
+        'ALTER TABLE entities ADD COLUMN merged_into_entity_id TEXT',
+      );
+    }
+    await database.execute('''
+CREATE INDEX IF NOT EXISTS idx_entities_merged_into
+ON entities(merged_into_entity_id)
+''');
+    await database.execute(createContactMergeHistorySql);
+    await database.execute(createContactMergeHistoryIndexSql);
   }
 
   /// Sprint 1 contact-intelligence schema (rich profile, multi-phone
@@ -920,6 +961,7 @@ WHERE phone_type = 'unknown' AND added_at IS NULL
     }
     await createWorkflowSchema(database);
     await ensureContactIntelligenceSchema(database);
+    await ensureSoftMergeSchema(database);
   }
 
   /// Public transaction-wrapped entry point used by migration tests and tools.

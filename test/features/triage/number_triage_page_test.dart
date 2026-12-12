@@ -46,6 +46,17 @@ class _FakeTriageRepository implements NumberTriageRepository {
   }
 
   @override
+  Future<void> linkToExisting(String id, String entityId, {String? editedRawNumber}) async {
+    final index = _items.indexWhere((item) => item.id == id);
+    _items[index] = _items[index].copyWith(
+      status: TriageItemStatus.promoted,
+      rawNumber: editedRawNumber,
+      normalizedE164: '+967777123456',
+      entityId: entityId,
+    );
+  }
+
+  @override
   Future<int> deleteMany(Iterable<String> ids) async {
     final idSet = ids.toSet();
     for (var index = 0; index < _items.length; index++) {
@@ -127,13 +138,13 @@ void main() {
       find.byKey(const ValueKey<String>('triage-t1')),
       '0777123456',
     );
-    await tester.tap(find.widgetWithText(OutlinedButton, 'ترقية').first);
+    await tester.tap(find.byKey(const ValueKey<String>('triage-promote-t1')));
     await tester.pumpAndSettle();
     expect(repository.promoted, contains('t1'));
     expect(repository.lastEditedNumber, '0777123456');
     expect(find.text('رقم ناقص'), findsNothing);
 
-    await tester.tap(find.byType(Checkbox).first);
+    await tester.tap(find.byKey(const ValueKey<String>('triage-select-t2')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('حذف المحدد'));
     await tester.pumpAndSettle();

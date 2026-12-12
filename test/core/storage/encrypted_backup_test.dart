@@ -98,6 +98,11 @@ void main() {
   test('createSnapshot copies, verifies, and stays byte-identical in content',
       () async {
     final live = await databaseFactoryFfi.openDatabase(dbPath);
+    await live.update(
+      'entities',
+      <String, Object?>{'merged_into_entity_id': 'entity-6'},
+      where: "id = 'entity-7'",
+    );
     final service = EncryptedBackupService(
       sourcePath: dbPath,
       passphrase: _passphrase,
@@ -126,12 +131,17 @@ void main() {
     expect(countRow['c'], 12);
     final sample = (await restored.query(
       'entities',
-      columns: <String>['display_name', 'notes'],
+      columns: <String>['display_name', 'notes', 'merged_into_entity_id'],
       where: "id = 'entity-7'",
     ))
         .single;
     expect(sample['display_name'], 'شخص 7');
     expect(sample['notes'], 'بيانات 7');
+    expect(sample['merged_into_entity_id'], 'entity-6');
+    final visibleCount = (await restored.rawQuery(
+      'SELECT COUNT(*) AS c FROM entities WHERE merged_into_entity_id IS NULL',
+    )).single;
+    expect(visibleCount['c'], 11);
     final phones = (await restored.rawQuery('SELECT COUNT(*) AS c FROM entity_phones'))
         .single;
     expect(phones['c'], 12);

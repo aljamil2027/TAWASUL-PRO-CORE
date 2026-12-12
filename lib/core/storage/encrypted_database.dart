@@ -65,6 +65,7 @@ class EncryptedDatabase {
     // on every open (fresh, migrated, or shipped v0.3.1 databases).
     await database.transaction<void>((transaction) async {
       await DatabaseSchema.ensureContactIntelligenceSchema(transaction);
+      await DatabaseSchema.ensureSoftMergeSchema(transaction);
     });
     _fts5Supported = await DatabaseSchema.ensureSearchSchema(database);
     return filePath;

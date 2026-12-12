@@ -235,4 +235,43 @@ void main() {
       await database.close();
     }
   });
+
+  test('an unlinked imported number can be attached to an existing person', () async {
+    final database = await openTestDatabase();
+    try {
+      await ImportRepository(database, defaultCountryCode: '+967').createPreviewJob(flaggedAnalysis());
+      final now = DateTime.now().toUtc().toIso8601String();
+      await database.insert('entities', <String, Object?>{
+        'id': 'existing-person',
+        'entity_type': 'person',
+        'display_name': 'شخص موجود',
+        'search_normalized': 'شخص موجود',
+        'trust_level': 'unknown',
+        'is_archived': 0,
+        'notes': '',
+        'created_at_utc': now,
+        'updated_at_utc': now,
+        'revision': 1,
+      });
+      final repository = SqlcipherNumberTriageRepository(database);
+      final incomplete = (await repository.list(TriageIssueFilter.incompletePhone)).single;
+      await repository.linkToExisting(
+        incomplete.id,
+        'existing-person',
+        editedRawNumber: '0777123456',
+      );
+      final phone = (await database.query(
+        'entity_phones',
+        where: "entity_id = 'existing-person'",
+      )).single;
+      expect(phone['raw_number'], '0777123456');
+      expect(phone['normalized_e164'], '+967777123456');
+      expect((await database.query('phone_ownership_history')).length, 1);
+      expect((await database.query('phone_identity_history')).length, 1);
+      expect((await database.query('timeline_events', where: "event_type = 'triage_number_linked'")).length, 1);
+      expect((await repository.list(TriageIssueFilter.incompletePhone)), isEmpty);
+    } finally {
+      await database.close();
+    }
+  });
 }
