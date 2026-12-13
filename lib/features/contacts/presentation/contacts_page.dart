@@ -256,7 +256,7 @@ class _ContactsList extends StatelessWidget {
             title: Row(
               children: <Widget>[
                 Expanded(child: Text(contact.displayName)),
-                _TrustChip(level: contact.trustLevel),
+                if (contact.trustLevel != TrustLevel.unknown) Flexible(child: _TrustChip(level: contact.trustLevel)),
               ],
             ),
             subtitle: _ContactSubtitle(contact: contact),
@@ -299,7 +299,7 @@ class _ContactSubtitle extends StatelessWidget {
       if (contact.organization.isNotEmpty) contact.organization,
       if (contact.category.isNotEmpty) contact.category,
       ?primaryPhone,
-      if (contact.phones.length > 1) '+${contact.phones.length - 1} ${tr(context, 'أرقام أخرى', 'more numbers')}',
+      if (contact.phones.length > 1) tr(context, moreNumbers(contact.phones.length - 1), '${contact.phones.length - 1} more numbers'),
     ];
     if (details.isEmpty) {
       return Text(tr(context, 'لا توجد تفاصيل إضافية', 'No additional details'));
@@ -427,6 +427,11 @@ class _TrustChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final label = trustLevelLabel(context, level);
     return Chip(
+      avatar: Icon(switch (level) {
+        TrustLevel.trusted || TrustLevel.veryTrusted => Icons.verified_outlined,
+        TrustLevel.needsFollowUp => Icons.schedule,
+        _ => Icons.warning_amber,
+      }, size: 16),
       label: Text(label, style: Theme.of(context).textTheme.labelSmall),
       visualDensity: VisualDensity.compact,
     );

@@ -55,3 +55,14 @@ String phoneStatusLabel(BuildContext context, PhoneStatus status) {
     PhoneStatus.archived => tr(context, 'مؤرشف', 'Archived'),
   };
 }
+
+String arabicDigits(Object value) => value.toString().replaceAllMapped(
+    RegExp('[0-9]'), (match) => '٠١٢٣٤٥٦٧٨٩'[int.parse(match[0]!)]);
+
+String moreNumbers(int count) => switch (count) {
+  0 => '',
+  1 => 'رقم آخر',
+  2 => 'رقمان آخران',
+  _ when count % 100 >= 3 && count % 100 <= 10 => '${arabicDigits(count)} أرقام أخرى',
+  _ => '${arabicDigits(count)} رقمًا آخر',
+};
