@@ -241,7 +241,11 @@ void main() {
         )),
         recentClassificationHistoryProvider.overrideWith((ref) async => const <Map<String, Object?>>[]),
       ],
-      child: const MaterialApp(home: Directionality(textDirection: TextDirection.rtl, child: ClassificationWorkshopPage())),
+      child: MaterialApp(
+        locale: const Locale('ar'),
+        supportedLocales: const <Locale>[Locale('ar'), Locale('en')],
+        home: const Directionality(textDirection: TextDirection.rtl, child: ClassificationWorkshopPage()),
+      ),
     ));
     // ignore: avoid_print
     print('BULK_WIDGET_TEST pumped_widget');
@@ -337,7 +341,11 @@ void main() {
           <String, Object?>{'action': 'assigned', 'category_name_snapshot': 'الأصدقاء', 'source': 'bulk', 'changed_at_utc': '2026-01-02T00:00:00Z'},
         ]),
       ],
-      child: const MaterialApp(home: Directionality(textDirection: TextDirection.rtl, child: ClassificationWorkshopPage())),
+      child: MaterialApp(
+        locale: const Locale('ar'),
+        supportedLocales: const <Locale>[Locale('ar'), Locale('en')],
+        home: const Directionality(textDirection: TextDirection.rtl, child: ClassificationWorkshopPage()),
+      ),
     ));
     // ignore: avoid_print
     print('C15_WIDGET_TEST widget_pumped');

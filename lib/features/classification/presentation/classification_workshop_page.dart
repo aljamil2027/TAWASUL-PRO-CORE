@@ -9,7 +9,6 @@ import '../../../core/identity/identity_models.dart';
 import '../../../core/ui/app_copy.dart';
 import '../../../core/ui/ltr_text.dart';
 import '../data/bulk_contact_exporter.dart';
-import '../data/classification_rules_repository.dart';
 import '../domain/classification_models.dart';
 import '../domain/classification_rule_engine.dart';
 
