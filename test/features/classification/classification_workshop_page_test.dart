@@ -226,10 +226,12 @@ void main() {
       ],
       child: const MaterialApp(home: Directionality(textDirection: TextDirection.rtl, child: ClassificationWorkshopPage())),
     ));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('تم تبنّي 4 تصنيفاً قائماً وإضافة 15 تصنيفاً افتراضياً'), findsOneWidget);
     await tester.tap(find.text('حسناً'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect((await database.query('app_settings', columns: <String>['value'], where: 'key = ?', whereArgs: const <Object?>['sprint3a_adoption_summary_acked'])).single['value'], '1');
     expect(find.text('تم تبنّي 4 تصنيفاً قائماً وإضافة 15 تصنيفاً افتراضياً'), findsNothing);
     expect(summaryReads, greaterThanOrEqualTo(2));

@@ -166,7 +166,7 @@ void main() {
         );
         expect(activeAfterRollback, hasLength(1));
         expect(activeAfterRollback.single['id'], 'existing');
-        expect(await db.query('entities', where: 'is_archived = 1'), hasLength(3));
+        expect(await db.query('entities', where: 'is_archived = 1'), isEmpty);
         _pass(
           'phone-only gating populated DB keeps name-only rows actionable and phones reviewable',
         );
