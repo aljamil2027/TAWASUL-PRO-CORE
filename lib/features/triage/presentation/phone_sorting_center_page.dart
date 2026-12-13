@@ -2,7 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/app_providers.dart';
+import '../../../core/identity/identity_models.dart';
 import '../../../core/phone/phone_intelligence_engine.dart';
+import '../../../core/ui/app_copy.dart';
 import '../../../core/ui/ltr_text.dart';
 import '../domain/phone_sorting_models.dart';
 
@@ -276,13 +278,6 @@ class _PhoneCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final syntaxLabel = switch (record.intelligence.syntaxClass) {
-      PhoneSyntaxClass.ussdServiceCode => 'كود خدمة USSD',
-      PhoneSyntaxClass.plausibleLocal => 'صالح بنيوياً - محلي',
-      PhoneSyntaxClass.plausibleInternational => 'صالح بنيوياً - دولي',
-      PhoneSyntaxClass.incomplete => 'غير مكتمل',
-      PhoneSyntaxClass.invalidUnverifiable => 'غير صالح',
-    };
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -292,7 +287,7 @@ class _PhoneCard extends StatelessWidget {
             Text(record.displayName, style: Theme.of(context).textTheme.titleMedium),
             LtrText(record.rawNumber, style: Theme.of(context).textTheme.bodyLarge),
             Wrap(spacing: 6, children: <Widget>[
-              Chip(label: Text(syntaxLabel)),
+              Chip(label: Text(syntaxLabel(record.intelligence.syntaxClass))),
               ...record.relations.map((flag) => Chip(
                     label: Text(flag == PhoneRelationFlag.sharedAcrossEntities
                         ? 'مشترك بين أشخاص'
@@ -308,7 +303,7 @@ class _PhoneCard extends StatelessWidget {
                     initialValue: record.phoneType,
                     decoration: const InputDecoration(labelText: 'نوع الرقم'),
                     items: const <String>['personal', 'work', 'home', 'whatsapp', 'secondary', 'emergency', 'fax', 'unknown']
-                        .map((type) => DropdownMenuItem(value: type, child: Text(type)))
+                        .map((type) => DropdownMenuItem(value: type, child: Text(phoneTypeLabel(context, phoneTypeFromValue(type)))))
                         .toList(growable: false),
                     onChanged: onTypeChanged,
                   ),

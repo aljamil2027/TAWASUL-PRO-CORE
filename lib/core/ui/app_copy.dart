@@ -1,6 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../identity/identity_models.dart';
+import '../phone/phone_intelligence_engine.dart';
+
+String syntaxLabel(PhoneSyntaxClass value) => switch (value) {
+  PhoneSyntaxClass.ussdServiceCode => 'كود خدمة',
+  PhoneSyntaxClass.plausibleLocal => 'صالح بنيوياً - محلي',
+  PhoneSyntaxClass.plausibleInternational => 'صالح بنيوياً - دولي',
+  PhoneSyntaxClass.incomplete => 'غير مكتمل',
+  PhoneSyntaxClass.invalidUnverifiable => 'غير صالح',
+};
 
 bool isArabic(BuildContext context) {
   return Localizations.localeOf(context).languageCode == 'ar';
@@ -27,14 +36,14 @@ String trustLevelLabel(BuildContext context, TrustLevel level) {
 /// Arabic/English label for a typed phone number.
 String phoneTypeLabel(BuildContext context, PhoneType type) {
   return switch (type) {
-    PhoneType.personal => tr(context, 'شخصي', 'Personal'),
+    PhoneType.personal => tr(context, 'جوال', 'Personal'),
     PhoneType.work => tr(context, 'عمل', 'Work'),
     PhoneType.home => tr(context, 'منزل', 'Home'),
-    PhoneType.whatsapp => 'WhatsApp',
+    PhoneType.whatsapp => tr(context, 'واتساب', 'WhatsApp'),
     PhoneType.secondary => tr(context, 'ثانوي', 'Secondary'),
     PhoneType.emergency => tr(context, 'طوارئ', 'Emergency'),
     PhoneType.fax => tr(context, 'فاكس', 'Fax'),
-    PhoneType.unknown => tr(context, 'غير معروف', 'Unknown'),
+    PhoneType.unknown => tr(context, 'غير محدد', 'Unknown'),
   };
 }
 

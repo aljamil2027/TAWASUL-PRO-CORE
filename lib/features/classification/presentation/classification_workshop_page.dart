@@ -453,7 +453,9 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
                         Align(alignment: Alignment.centerLeft, child: LtrText(contact.primaryPhone)),
                         Text(contact.isUncategorized ? 'بدون تصنيف' : 'التصنيفات: ${contact.tagNames.join('، ')}'),
                         if (contact.operatorPrefix.isNotEmpty)
-                          Align(alignment: Alignment.centerLeft, child: LtrText('البادئة: ${contact.operatorPrefix}')),
+                          Wrap(children: [const Text('البادئة: '), LtrText(contact.operatorPrefix)])
+                        else if (contact.primaryPhone.isNotEmpty)
+                          Text(syntaxLabel(contact.syntax.syntaxClass)),
                       ]),
                     ));
                   },

@@ -271,7 +271,8 @@ List<String> _fieldValues(ClassificationContactDto contact, RuleMatchField field
     RuleMatchField.emailDomain => <String>[_emailDomain(contact.email)],
     RuleMatchField.phoneSyntaxClass => contact.activePhoneRaw.map((raw) =>
         const PhoneIntelligenceEngine().classify(raw).syntaxClass.name).toList(growable: false),
-    RuleMatchField.phonePrefix => contact.activePhoneNormalized,
+    RuleMatchField.phonePrefix => contact.activePhoneNormalized.where((number) =>
+        const PhoneIntelligenceEngine().classify(number).plausible).toList(growable: false),
     RuleMatchField.notes => <String>[contact.notes],
   };
 }
