@@ -312,12 +312,20 @@ void main() {
       '${directory.path}/widget.sqlite',
       options: OpenDatabaseOptions(singleInstance: false),
     );
+    // ignore: avoid_print
+    print('C15_WIDGET_TEST database_opened');
     await DatabaseSchema.create(database, DatabaseSchema.version);
+    // ignore: avoid_print
+    print('C15_WIDGET_TEST schema_created');
     await DatabaseSchema.ensureSprint3ARuleSchema(database);
+    // ignore: avoid_print
+    print('C15_WIDGET_TEST rules_schema_ready');
     await database.insert('tags', <String, Object?>{
       'id': 'cat-a', 'name': 'الأصدقاء', 'slug': 'widget-friends',
       'created_at_utc': '2026-01-01T00:00:00Z',
     });
+    // ignore: avoid_print
+    print('C15_WIDGET_TEST category_seeded');
     final categories = _FakeClassificationRepository(const <WorkshopContact>[]);
     final rules = ClassificationRulesRepository(database: database, categories: categories);
     final result = ClassificationScanResult(
