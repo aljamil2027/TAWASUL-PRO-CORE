@@ -555,10 +555,10 @@ class _ImportPageState extends ConsumerState<ImportPage> {
               onCommit: _commit,
             )
           : null,
-      body: CustomScrollView(
+      body: SafeArea(child: CustomScrollView(
         slivers: <Widget>[
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+            padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
             sliver: SliverList(
               delegate: SliverChildListDelegate(<Widget>[
                 _ImportStepper(currentStep: _step),
@@ -649,7 +649,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
               ),
             ),
         ],
-      ),
+      )),
     );
   }
 }
@@ -672,10 +672,11 @@ class _ImportStepper extends StatelessWidget {
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-        child: Row(
+        child: Wrap(alignment: WrapAlignment.spaceEvenly, runSpacing: 10,
           children: labels.asMap().entries.map((entry) {
             final active = entry.key <= currentStep;
-            return Expanded(
+            return SizedBox(
+              width: MediaQuery.textScalerOf(context).scale(68),
               child: Column(
                 children: <Widget>[
                   CircleAvatar(

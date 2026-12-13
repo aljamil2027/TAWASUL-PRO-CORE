@@ -244,7 +244,7 @@ class _ContactsList extends StatelessWidget {
       return _EmptyContacts(onAdd: onAdd);
     }
     return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 96),
+      padding: EdgeInsets.fromLTRB(20, 0, 20, 128 + MediaQuery.paddingOf(context).bottom),
       itemCount: contacts.length,
       separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, index) {

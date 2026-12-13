@@ -8,7 +8,9 @@ import '../../../core/app_providers.dart';
 import '../../../core/identity/identity_models.dart';
 import '../../../core/ui/app_copy.dart';
 import '../../../core/ui/ltr_text.dart';
+import '../../import/data/import_repository.dart';
 import '../data/bulk_contact_exporter.dart';
+import '../data/classification_repository.dart';
 import '../domain/classification_models.dart';
 import '../domain/classification_rule_engine.dart';
 
@@ -28,6 +30,26 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
   late final TextEditingController _tagController;
   bool _busy = false;
   bool _allMatchingSelected = false;
+  bool? _expanded;
+  int _done = 0;
+  int _total = 0;
+
+  bool get _showActions => _expanded ?? (_selectedIds.isNotEmpty || _allMatchingSelected);
+
+  Stream<List<String>> _chunks(ClassificationRepository repository, int total) async* {
+    final chunks = _allMatchingSelected
+        ? repository.matchingEntityIdChunks(_filter)
+        : Stream.fromIterable(ImportSqlLimits.chunkValues(_selectedIds.toList()));
+    if (mounted) setState(() { _done = 0; _total = total; });
+    try {
+      await for (final ids in chunks) {
+        yield ids;
+        if (mounted) setState(() => _done += ids.length);
+      }
+    } finally {
+      if (mounted) setState(() => _total = 0);
+    }
+  }
   String? _message;
 
   @override
@@ -44,6 +66,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
 
   void _updateFilter(WorkshopFilter filter) {
     setState(() {
+      _expanded = null;
       _filter = filter;
       _selectedIds.clear();
       _allMatchingSelected = false;
@@ -59,6 +82,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
       if (!mounted) return;
       setState(() {
         _busy = false;
+        _expanded = null;
         _allMatchingSelected = true;
         _selectedIds.clear();
         _message = 'تم تحديد $count جهة مطابقة للفلتر الحالي.';
@@ -78,7 +102,15 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
     setState(() { _busy = true; _message = null; });
     try {
       final repository = await ref.read(classificationRepositoryProvider.future);
-      final count = _allMatchingSelected
+      final total = _allMatchingSelected ? await repository.countMatching(_filter) : _selectedIds.length;
+      var count = 0;
+      if (total > 500) {
+        await for (final ids in _chunks(repository, total)) {
+          count += (await repository.applyBatch(entityIds: ids, action: _action, tagName: tagName,
+              fromTagName: _action == ClassificationAction.move ? _fromTagName : null)).affectedCount;
+        }
+      } else {
+        count = _allMatchingSelected
           ? await repository.applyBatchToFilter(
               filter: _filter,
               action: _action,
@@ -91,9 +123,11 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
               tagName: tagName,
               fromTagName: _action == ClassificationAction.move ? _fromTagName : null,
             )).affectedCount;
+      }
       if (!mounted) return;
       setState(() {
         _busy = false;
+        _expanded = null;
         _selectedIds.clear();
         _allMatchingSelected = false;
         _message = 'تم تطبيق الإجراء على $count جهة.';
@@ -135,8 +169,8 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
     try {
       final contactsRepository = await ref.read(contactsRepositoryProvider.future);
       var changed = 0;
-      if (allMatching) {
-        await for (final chunk in repository.matchingEntityIdChunks(_filter)) {
+      if (allMatching || count > 500) {
+        await for (final chunk in _chunks(repository, count)) {
           changed += await contactsRepository.setTrustLevelBatch(chunk, level: _trustLevel, reason: reason);
         }
       } else {
@@ -160,9 +194,16 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
     setState(() { _busy = true; _message = null; });
     try {
       final repository = await ref.read(classificationRepositoryProvider.future);
-      final archived = _allMatchingSelected
+      var archived = 0;
+      if (count > 500) {
+        await for (final ids in _chunks(repository, count)) {
+          archived += await repository.archiveEntityIds(ids);
+        }
+      } else {
+        archived = _allMatchingSelected
           ? await repository.archiveMatchingFilter(_filter)
           : await repository.archiveEntityIds(_selectedIds);
+      }
       if (!mounted) return;
       setState(() { _busy = false; _selectedIds.clear(); _allMatchingSelected = false; _message = 'تمت أرشفة $archived جهة بأمان.'; });
       _invalidateClassification();
@@ -173,15 +214,16 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
 
   Future<void> _export(bool asVcf) async {
     if (!_allMatchingSelected && _selectedIds.isEmpty) return;
+    setState(() => _busy = true);
+    try {
     final database = await ref.read(encryptedDatabaseProvider.future);
     final stamp = DateTime.now().toUtc().millisecondsSinceEpoch;
     final baseName = 'tawasul_contacts_$stamp';
     final exporter = BulkContactExporter(database.database);
-    try {
       late final File file;
-      if (_allMatchingSelected) {
+      if (_allMatchingSelected || _selectedIds.length > 500) {
         final repository = await ref.read(classificationRepositoryProvider.future);
-        final chunks = repository.matchingEntityIdChunks(_filter);
+        final chunks = _chunks(repository, _allMatchingSelected ? await repository.countMatching(_filter) : _selectedIds.length);
         file = asVcf
             ? await exporter.exportVcfChunks(directory: path.dirname(database.databasePath), fileName: baseName, entityIdChunks: chunks)
             : await exporter.exportCsvChunks(directory: path.dirname(database.databasePath), fileName: baseName, entityIdChunks: chunks);
@@ -196,6 +238,8 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: LtrText(path.basename(file.path))));
     } catch (_) {
       if (mounted) setState(() => _message = 'تعذّر إكمال العملية. حاول مرة أخرى.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -239,10 +283,10 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
       child: Scaffold(
         appBar: AppBar(
           title: const Text('مركز التحكم بالجهات'),
-          bottom: const TabBar(tabs: <Widget>[
-            Tab(text: 'التصنيفات والتحكم الجماعي'),
-            Tab(text: 'قواعد التصنيف والاقتراحات'),
-            Tab(text: 'سجل التصنيف'),
+          bottom: const TabBar(isScrollable: true, tabs: <Widget>[
+            Tab(text: 'التحكم الجماعي'),
+            Tab(text: 'القواعد والاقتراحات'),
+            Tab(text: 'السجل'),
           ]),
         ),
         body: TabBarView(children: <Widget>[
@@ -272,8 +316,8 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
             onAcknowledge: _acknowledgeAdoption,
           ),
         Expanded(
-          flex: 3,
-          child: SingleChildScrollView(
+          flex: _showActions ? 3 : 1,
+          child: AbsorbPointer(absorbing: _busy, child: SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
@@ -288,7 +332,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
                         child: ChoiceChip(
                           label: Text(_scopeLabel(scope)),
                           selected: _filter.scope == scope,
-                          onSelected: (_) => _updateFilter(WorkshopFilter(scope: scope)),
+                          onSelected: _busy ? null : (_) => _updateFilter(WorkshopFilter(scope: scope)),
                         ),
                       )).toList(growable: false)),
                     ),
@@ -352,7 +396,8 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
                   child: Card(child: Padding(
                     padding: const EdgeInsets.all(10),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: <Widget>[
-                      Text('إجراءات جماعية', style: Theme.of(context).textTheme.titleSmall),
+                      TextButton.icon(onPressed: _busy ? null : () => setState(() => _expanded = !_showActions),
+                        icon: Icon(_showActions ? Icons.expand_less : Icons.expand_more), label: const Text('إجراءات جماعية')),
                       Wrap(spacing: 6, runSpacing: 4, children: <Widget>[
                         OutlinedButton.icon(
                           key: const ValueKey<String>('select-all-matching'),
@@ -360,9 +405,11 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
                           icon: const Icon(Icons.select_all),
                           label: const Text('تحديد الكل حسب الفلتر'),
                         ),
-                        TextButton(onPressed: _busy ? null : () => setState(() { _allMatchingSelected = false; _selectedIds.clear(); }), child: const Text('إلغاء التحديد')),
+                        TextButton(onPressed: _busy ? null : () => setState(() { _expanded = null; _allMatchingSelected = false; _selectedIds.clear(); }), child: const Text('إلغاء التحديد')),
                       ]),
+                      if (_showActions) ...[
                       DropdownButtonFormField<ClassificationAction>(
+                        isExpanded: true,
                         initialValue: _action,
                         decoration: const InputDecoration(labelText: 'تصنيف جماعي', isDense: true),
                         items: const <DropdownMenuItem<ClassificationAction>>[
@@ -383,6 +430,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
                           ),
                           orElse: () => const SizedBox.shrink(),
                         ),
+                      const SizedBox(height: 16),
                       TextFormField(
                         key: const ValueKey<String>('workshop-tag'),
                         controller: _tagController,
@@ -407,6 +455,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
                       const Divider(),
                       Row(children: <Widget>[
                         Expanded(child: DropdownButtonFormField<TrustLevel>(
+                          isExpanded: true,
                           initialValue: _trustLevel,
                           decoration: const InputDecoration(labelText: 'مستوى الثقة الجماعي', isDense: true),
                           items: const <TrustLevel>[TrustLevel.veryTrusted, TrustLevel.trusted, TrustLevel.unknown, TrustLevel.suspicious, TrustLevel.blocked]
@@ -423,13 +472,18 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
                         OutlinedButton.icon(onPressed: _busy ? null : () => _export(true), icon: const Icon(Icons.contact_page_outlined), label: const Text('تصدير VCF')),
                         TextButton.icon(onPressed: _busy ? null : _showCategoryEditor, icon: const Icon(Icons.category_outlined), label: const Text('إدارة التصنيفات')),
                       ]),
+                      ],
                     ]),
                   )),
                 ),
               ],
             ),
-          ),
+          )),
         ),
+        if (_busy && _total > 500) ...[
+          LinearProgressIndicator(value: (_done / _total).clamp(0.0, 1.0)),
+          Text('تم ${bulkNumber(_done)} من ${bulkNumber(_total)} • الأزرار معطلة أثناء التنفيذ'),
+        ],
         if (_message != null) Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3), child: Text(_message!)),
         Expanded(flex: 2, child: contacts.when(
           loading: () => const Center(child: CircularProgressIndicator()),
@@ -446,6 +500,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
                       key: ValueKey<String>('workshop-contact-${contact.id}'),
                       value: _allMatchingSelected || _selectedIds.contains(contact.id),
                       onChanged: _busy || _allMatchingSelected ? null : (selected) => setState(() {
+                        _expanded = null;
                         if (selected == true) { _selectedIds.add(contact.id); } else { _selectedIds.remove(contact.id); }
                       }),
                       title: Text(contact.displayName),
@@ -540,7 +595,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
   Future<void> _showCategoryEditor() async {
     final tags = await ref.read(tagsProvider.future);
     if (!mounted) return;
-    await showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (context) {
+    await showModalBottomSheet<void>(context: context, useSafeArea: true, isScrollControlled: true, builder: (context) {
       final controller = TextEditingController();
       return SafeArea(child: Padding(
         padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(context).viewInsets.bottom + 16),

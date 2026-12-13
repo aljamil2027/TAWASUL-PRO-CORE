@@ -59,6 +59,9 @@ String phoneStatusLabel(BuildContext context, PhoneStatus status) {
 String arabicDigits(Object value) => value.toString().replaceAllMapped(
     RegExp('[0-9]'), (match) => '٠١٢٣٤٥٦٧٨٩'[int.parse(match[0]!)]);
 
+String bulkNumber(int value) => arabicDigits(value.toString().replaceAllMapped(
+    RegExp(r'(\d)(?=(\d{3})+$)'), (match) => '${match[1]}٬'));
+
 String moreNumbers(int count) => switch (count) {
   0 => '',
   1 => 'رقم آخر',
