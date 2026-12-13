@@ -67,6 +67,9 @@ class _Repository implements ImportRepository {
   }
 
   @override
+  Future<ImportAnalysis> prepare(ImportAnalysis analysis, List<ExistingEntityForDuplicate> existing) async => analysis;
+
+  @override
   Future<String> createPreviewJob(ImportAnalysis analysis) async {
     previewWrites++;
     return 'preview';

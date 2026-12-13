@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'package:archive/archive.dart';
 
 import '../../../core/identity/uuid_value.dart';
+import '../../../core/phone/phone_intelligence_engine.dart';
 import '../../../core/phone/phone_number_normalizer.dart';
 import '../../../core/text/arabic_text_normalizer.dart';
 import '../domain/import_models.dart';
@@ -102,6 +103,7 @@ class ImportParsers {
           displayName: displayName,
           givenName: given,
           familyName: family,
+          emails: values['EMAIL']?.map((entry) => entry.value.trim()).toList() ?? const <String>[],
           organization: values['ORG']?.firstOrNull?.value.trim() ?? '',
           notes: values['NOTE']?.map((item) => item.value.trim()).join('\n') ?? '',
           phones: phones,
@@ -172,6 +174,7 @@ class ImportParsers {
           displayName: displayName,
           givenName: given,
           familyName: family,
+          emails: [if (valueAt(mapping.email).isNotEmpty) valueAt(mapping.email)],
           organization: valueAt(mapping.organization),
           notes: valueAt(mapping.notes),
           phones: phoneValues,
@@ -296,6 +299,7 @@ class ImportParsers {
               : <String>[given, family].where((item) => item.isNotEmpty).join(' ').trim(),
           givenName: given,
           familyName: family,
+          emails: [if (valueAt(mapping.email).isNotEmpty) valueAt(mapping.email)],
           organization: valueAt(mapping.organization),
           notes: valueAt(mapping.notes),
           phones: phones,
@@ -570,6 +574,7 @@ class _CsvMapping {
   final int? displayName;
   final int? givenName;
   final int? familyName;
+  final int? email;
   final int? organization;
   final int? notes;
   final int? tags;
@@ -579,6 +584,7 @@ class _CsvMapping {
     required this.displayName,
     required this.givenName,
     required this.familyName,
+    required this.email,
     required this.organization,
     required this.notes,
     required this.tags,
@@ -621,6 +627,7 @@ class _CsvMapping {
       displayName: manualOr('displayName', <String>['name', 'fullname', 'displayname', 'الاسم', 'الاسم الكامل']),
       givenName: manualOr('givenName', <String>['given', 'givenname', 'firstname', 'first', 'الاسم الاول', 'الاسم الأول']),
       familyName: manualOr('familyName', <String>['family', 'familyname', 'lastname', 'last', 'اسم العائلة']),
+      email: manualOr('email', ['email', 'البريد الإلكتروني']),
       organization: manualOr('organization', <String>['organization', 'company', 'org', 'الجهة', 'الشركة']),
       notes: manualOr('notes', <String>['notes', 'note', 'ملاحظات', 'ملاحظة']),
       tags: manualOr('tags', <String>['tags', 'tag', 'categories', 'category', 'تصنيف', 'التصنيف']),
@@ -956,6 +963,7 @@ class ImportEngine {
     final normalizationTotal = rawExisting.length + rows.length;
     progress('normalize', 0, normalizationTotal);
     final databaseIndex = _DuplicateIndex();
+    final syntax = PhoneIntelligenceEngine(defaultCountryCode: defaultCountryCode);
     for (var index = 0; index < rawExisting.length; index++) {
       final entity = ExistingEntityForDuplicate.fromJson(rawExisting[index]);
       final target = _MatchTarget(
@@ -966,7 +974,7 @@ class ImportEngine {
       databaseIndex.add(
         target,
         entity.normalizedPhones
-            .where((phone) => phone.isNotEmpty)
+            .where((phone) => syntax.classify(phone).plausible)
             .map((phone) => normalizePhoneNumber(phone, defaultCountryCode: defaultCountryCode))
             .toSet(),
       );
@@ -983,6 +991,7 @@ class ImportEngine {
         displayName: row.displayName,
         givenName: row.givenName,
         familyName: row.familyName,
+        emails: row.emails,
         organization: row.organization,
         notes: row.notes,
         tags: row.tags,
@@ -1033,7 +1042,7 @@ class ImportEngine {
         normalizedName: normalizedName,
         rowIndex: index,
       );
-      normalizedRows.add(_NormalizedImportRow(adjustedRow, target));
+      normalizedRows.add(_NormalizedImportRow(adjustedRow, target, syntax, preNormalized: request['normalizePhones'] != true));
       if (normalizedName.isNotEmpty) {
         fileBuckets.putIfAbsent(_nameBucket(normalizedName), _FuzzyBucket.new).add(target);
       }
@@ -1319,9 +1328,26 @@ class _NormalizedImportRow {
   final _MatchTarget target;
   final Set<String> phones;
 
-  _NormalizedImportRow(this.row, this.target)
+  // The rows API can supply a country-qualified identity even when the
+  // source text is national. Require exact national digits and a plausible
+  // foreign E.164, never a guessed local prefix or an unrelated stored key.
+  static bool _eligible(ImportPhoneValue phone, PhoneIntelligenceEngine syntax, bool preNormalized) {
+    if (!phone.isUsable) return false;
+    final key = syntax.classify(phone.normalizedE164);
+    if (!key.plausible) return false;
+    final raw = syntax.classify(phone.rawNumber);
+    if (raw.plausible) return true;
+    if (!preNormalized || key.syntaxClass != PhoneSyntaxClass.plausibleInternational ||
+        !RegExp(r'^\d{8,14}$').hasMatch(raw.sanitized)) {
+      return false;
+    }
+    final codeLength = phone.normalizedE164.length - raw.sanitized.length - 1;
+    return codeLength >= 1 && codeLength <= 3 && phone.normalizedE164.endsWith(raw.sanitized);
+  }
+
+  _NormalizedImportRow(this.row, this.target, PhoneIntelligenceEngine syntax, {required bool preNormalized})
     : phones = row.phones
-          .where((phone) => phone.isUsable)
+          .where((phone) => _eligible(phone, syntax, preNormalized))
           .map((phone) => phone.normalizedE164)
           .where((phone) => phone.isNotEmpty)
           .toSet();

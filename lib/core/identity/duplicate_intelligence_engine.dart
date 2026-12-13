@@ -1,5 +1,6 @@
 import 'dart:isolate';
 
+import '../phone/phone_intelligence_engine.dart';
 import '../text/arabic_text_normalizer.dart';
 
 /// Plain, isolate-sendable data only. Database handles/rows never cross the
@@ -105,7 +106,7 @@ class DuplicateIntelligenceEngine {
       for (final gram in _trigrams(normalized)) {
         addBlock('gram:$gram', item.id);
       }
-      for (final phone in item.normalizedPhones.where((value) => value.isNotEmpty)) {
+      for (final phone in item.normalizedPhones.where((value) => const PhoneIntelligenceEngine().classify(value).plausible)) {
         addBlock('phone:$phone', item.id);
         phoneKeys.putIfAbsent(item.id, () => <String>{}).add(phone);
         final tails = phoneTails.putIfAbsent(item.id, () => <String>{});

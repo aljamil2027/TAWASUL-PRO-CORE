@@ -159,7 +159,7 @@ class SettingsPage extends ConsumerWidget {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.phone_missed_outlined),
-                  title: const Text('مركز فرز الأرقام'),
+                  title: const Text('مراجعة الاستيراد'),
                   subtitle: const Text('تصحيح الأرقام المعلّمة وترقيتها أو حذفها جماعياً'),
                   trailing: const Icon(Icons.arrow_back_ios_new, size: 18),
                   onTap: () => Navigator.of(context).push<void>(

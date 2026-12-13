@@ -169,6 +169,7 @@ class ImportPhoneValue {
 }
 
 class ImportContactRow {
+  final List<String> emails;
   final int rowNumber;
   final String displayName;
   final String givenName;
@@ -179,6 +180,7 @@ class ImportContactRow {
   final List<String> tags;
 
   const ImportContactRow({
+    this.emails = const <String>[],
     required this.rowNumber,
     required this.displayName,
     this.givenName = '',
@@ -195,6 +197,7 @@ class ImportContactRow {
   bool get hasNoPhone => phones.isEmpty;
 
   Map<String, Object?> toJson() => <String, Object?>{
+    'emails': emails,
     'rowNumber': rowNumber,
     'displayName': displayName,
     'givenName': givenName,
@@ -214,6 +217,7 @@ class ImportContactRow {
         )
         .toList(growable: false);
     return ImportContactRow(
+      emails: (json['emails'] as List<Object?>? ?? const <Object?>[]).whereType<String>().toList(),
       rowNumber: json['rowNumber'] as int? ?? 0,
       displayName: json['displayName'] as String? ?? '',
       givenName: json['givenName'] as String? ?? '',
@@ -303,6 +307,7 @@ class DuplicateMatch {
 }
 
 class ImportCandidate {
+  final String? representedBy;
   final String candidateId;
   final ImportContactRow row;
   final ImportClassification classification;
@@ -318,6 +323,7 @@ class ImportCandidate {
   final bool postImportReviewSuggested;
 
   const ImportCandidate({
+    this.representedBy,
     required this.candidateId,
     required this.row,
     required this.classification,
@@ -330,11 +336,13 @@ class ImportCandidate {
   DuplicateMatch? get primaryMatch => matches.isEmpty ? null : matches.first;
 
   ImportCandidate copyWith({
+    String? representedBy,
     ImportDecision? decision,
     List<DuplicateMatch>? matches,
     ImportClassification? classification,
   }) {
     return ImportCandidate(
+      representedBy: representedBy ?? this.representedBy,
       candidateId: candidateId,
       row: row,
       classification: classification ?? this.classification,
@@ -449,6 +457,7 @@ class ImportAnalysis {
     this.metrics = const ImportAnalysisMetrics(),
   });
 
+  int get alreadyImported => candidates.where((c) => c.representedBy != null).length;
   int get totalRows => candidates.length;
   int get newCount =>
       candidates.where((item) => item.classification == ImportClassification.newRecord).length;

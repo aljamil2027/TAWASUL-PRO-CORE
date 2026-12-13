@@ -29,6 +29,17 @@ void main() {
 
   tearDown(() => database.close());
 
+  test('invalid work number remains stored without becoming an owner key', () async {
+    const invalid = '+967123456789';
+    final id = await repository.create(const EntityDraft(
+      displayName: 'اختبار', phones: [PhoneDraft(rawNumber: invalid, phoneType: PhoneType.work)],
+    ));
+    final rows = await database.query('entity_phones', where: 'entity_id = ?', whereArgs: [id]);
+    expect(rows.single['raw_number'], invalid);
+    expect(rows.single['normalized_e164'], invalid);
+    expect(await repository.findPhoneOwner(invalid), isNull);
+  });
+
   test(
     'multi-phone contacts keep every number through transfers, and the '
     '2020→2023→2024 ownership chain stays append-only',
@@ -43,7 +54,7 @@ void main() {
               isPrimary: true,
             ),
             PhoneDraft(
-              rawNumber: '+967123456789',
+              rawNumber: '+967731456789',
               phoneType: PhoneType.work,
             ),
           ],
@@ -63,7 +74,7 @@ void main() {
 
       // Both numbers of the multi-phone contact are stored and resolvable.
       final firstOwner = await repository.findPhoneOwner('+967777111222');
-      final secondOwner = await repository.findPhoneOwner('+967123456789');
+      final secondOwner = await repository.findPhoneOwner('+967731456789');
       expect(firstOwner?.entityId, ahmedId);
       expect(secondOwner?.entityId, ahmedId);
       expect(firstOwner?.isPrimary, isTrue);
@@ -141,7 +152,7 @@ void main() {
         whereArgs: <Object?>[ahmedId],
       );
       expect(ahmedPhones, hasLength(1));
-      expect(ahmedPhones.single['normalized_e164'], '+967123456789');
+      expect(ahmedPhones.single['normalized_e164'], '+967731456789');
 
       // Ali's chain: the transfer just made (newest) plus his 2023 step of
       // the explicit chain above — both rows survive side by side.

@@ -171,7 +171,9 @@ class _ImportPageState extends ConsumerState<ImportPage> {
           timeout: widget.timeouts.analysis,
         );
       }
-      final analysis = await analysisFuture.timeout(widget.timeouts.analysis);
+      final parsed = await analysisFuture.timeout(widget.timeouts.analysis);
+      if (!_isCurrentAnalysis(generation)) return;
+      final analysis = await repository.prepare(parsed, existing);
       if (!_isCurrentAnalysis(generation)) {
         return;
       }
@@ -338,7 +340,8 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     if (analysis == null || _busy) {
       return;
     }
-    final ids = analysis.candidates.where(predicate).map((candidate) => candidate.candidateId);
+    final ids = analysis.candidates.where((c) => c.representedBy == null &&
+        c.classification != ImportClassification.serviceCode && predicate(c)).map((candidate) => candidate.candidateId);
     setState(() => _analysis = analysis.withDecisions(ids, decision));
   }
 
@@ -517,7 +520,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         title: const Text('استيراد وتنظيف'),
         actions: <Widget>[
           IconButton(
-            tooltip: 'مركز فرز الأرقام',
+            tooltip: 'مراجعة الاستيراد',
             onPressed: _busy
                 ? null
                 : () => Navigator.of(context).push<void>(
@@ -817,7 +820,8 @@ class _AnalysisSummary extends StatelessWidget {
               spacing: 6,
               runSpacing: 6,
               children: <Widget>[
-                Chip(label: Text('جديد ${analysis.newCount}')),
+                Chip(label: Text('جديد ${analysis.createCount}')),
+                if (analysis.alreadyImported > 0) Chip(label: Text('مستورد مسبقاً ${analysis.alreadyImported}')),
                 Chip(label: Text('تطابق برقم ${analysis.exactDuplicateCount}')),
                 Chip(label: Text('مراجعة لاحقاً ${analysis.postImportReviewCount}')),
                 Chip(label: Text('غير مكتمل ${analysis.incompletePhoneCount}')),
@@ -1096,7 +1100,10 @@ class _CandidateCard extends StatelessWidget {
                 ),
             ],
             const SizedBox(height: 8),
-            DropdownButtonFormField<ImportDecision>(
+            if (candidate.representedBy != null)
+              const Text('مستورد مسبقاً')
+            else if (candidate.classification != ImportClassification.serviceCode)
+              DropdownButtonFormField<ImportDecision>(
               initialValue: initialDecision,
               decoration: InputDecoration(
                 labelText: needsReview ? 'مطابقة هاتفية — الدمج اختياري' : 'الإجراء المقترح',
@@ -1110,7 +1117,7 @@ class _CandidateCard extends StatelessWidget {
             ),
             Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: Text(_decisionHint(), style: Theme.of(context).textTheme.bodySmall),
+              child: Text(candidate.representedBy == null ? _decisionHint() : '', style: Theme.of(context).textTheme.bodySmall),
             ),
           ],
         ),
@@ -1134,9 +1141,9 @@ class _CandidateCard extends StatelessWidget {
       ImportClassification.serviceCode =>
         'هذا كود خدمة وليس رقماً لشخص؛ القرار المقترح تخطي ويمكن تغييره.',
       ImportClassification.noPhone =>
-        'بدون رقم هاتف؛ سيُتخطى تلقائياً ويمكن مراجعته في مركز فرز الأرقام.',
+        'سيُحفظ كجهة اتصال بدون رقم.',
       ImportClassification.incompletePhone =>
-        'الرقم غير مكتمل؛ سيُتخطى تلقائياً ويمكن مراجعته في مركز فرز الأرقام.',
+        'سيُحفظ الرقم كما هو للمراجعة في مركز فرز الأرقام.',
     };
   }
 

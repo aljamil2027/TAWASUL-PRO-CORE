@@ -1,5 +1,6 @@
 import 'package:sqflite_sqlcipher/sqflite.dart';
 
+import '../phone/phone_intelligence_engine.dart';
 import '../phone/phone_number_normalizer.dart';
 import '../storage/database_schema.dart';
 import '../storage/search_index_sync.dart';
@@ -221,10 +222,15 @@ class IdentityRepository {
 
   Future<EntityPhoneRecord?> findPhoneOwner(String normalizedE164) async {
     final rows = await database.rawQuery(
-      '''SELECT entity_phones.*, entities.display_name FROM entity_phones INNER JOIN entities ON entities.id = entity_phones.entity_id WHERE entity_phones.normalized_e164 = ? AND entity_phones.is_active = 1 AND entities.merged_into_entity_id IS NULL LIMIT 1''',
+      '''SELECT entity_phones.*, entities.display_name FROM entity_phones INNER JOIN entities ON entities.id = entity_phones.entity_id WHERE entity_phones.normalized_e164 = ? AND entity_phones.is_active = 1 AND entities.merged_into_entity_id IS NULL''',
       <Object?>[normalizedE164],
     );
-    return rows.isEmpty ? null : _phoneFromRow(rows.single);
+    final engine = PhoneIntelligenceEngine(defaultCountryCode: defaultCountryCode);
+    if (!engine.classify(normalizedE164).plausible) return null;
+    for (final row in rows) {
+      if (engine.classify(row['raw_number'] as String).plausible) return _phoneFromRow(row);
+    }
+    return null;
   }
 
   Future<void> transferPhone({

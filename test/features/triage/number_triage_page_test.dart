@@ -8,6 +8,9 @@ import 'package:tawasul_pro/features/triage/domain/triage_models.dart';
 import 'package:tawasul_pro/features/triage/presentation/number_triage_page.dart';
 
 class _FakeTriageRepository implements NumberTriageRepository {
+  @override
+  Future<void> chooseService(String id, ServiceChoice choice) async => throw UnsupportedError('unused');
+
   final List<NumberTriageItem> _items;
   final List<String> promoted = <String>[];
   final List<String> deleted = <String>[];

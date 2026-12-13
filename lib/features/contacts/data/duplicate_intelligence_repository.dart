@@ -3,6 +3,8 @@ import 'package:sqflite_sqlcipher/sqflite.dart';
 import '../../../core/identity/duplicate_intelligence_engine.dart';
 import '../../../core/identity/soft_merge_repository.dart';
 
+import '../../../core/phone/phone_intelligence_engine.dart';
+
 class DuplicateReviewSnapshot {
   final DuplicateIntelligenceResult analysis;
   final Map<String, DuplicateCandidateInput> entities;
@@ -32,7 +34,7 @@ ORDER BY e.id ASC
 ''')).cast<Map<String, Object?>>();
     final phonesById = <String, List<String>>{};
     final phoneRows = (await database.rawQuery('''
-SELECT p.entity_id, p.normalized_e164
+SELECT p.entity_id, p.raw_number, p.normalized_e164
 FROM entity_phones p
 INNER JOIN entities e ON e.id = p.entity_id
 WHERE p.is_active = 1 AND e.merged_into_entity_id IS NULL AND e.is_archived = 0
@@ -40,7 +42,8 @@ WHERE p.is_active = 1 AND e.merged_into_entity_id IS NULL AND e.is_archived = 0
     for (final phone in phoneRows) {
       final id = phone['entity_id'] as String?;
       final number = phone['normalized_e164'] as String? ?? '';
-      if (id != null && number.isNotEmpty) {
+      if (id != null && number.isNotEmpty &&
+          const PhoneIntelligenceEngine().classify(phone['raw_number'] as String).plausible) {
         phonesById.putIfAbsent(id, () => <String>[]).add(number);
       }
     }

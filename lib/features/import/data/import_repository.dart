@@ -5,9 +5,11 @@ import 'package:sqflite_sqlcipher/sqflite.dart';
 import '../../../core/identity/identity_models.dart';
 import '../../../core/identity/tag_slugger.dart';
 import '../../../core/identity/uuid_value.dart';
+import '../../../core/phone/phone_intelligence_engine.dart';
 import '../../../core/text/arabic_text_normalizer.dart';
 import '../../triage/domain/triage_models.dart';
 import '../domain/import_models.dart';
+import 'import_recovery.dart';
 
 /// Callback used by the UI and the 5,000-row proof. It is called after each
 /// bounded commit/rollback chunk so progress never waits for the full import.
@@ -73,7 +75,7 @@ class ImportRepository {
     // on BOTH reads: phones belonging to archived/absorbed entities must not
     // leak back into the detector through a broader phone snapshot.
     final phoneRows = await database.rawQuery(
-      'SELECT p.entity_id, p.normalized_e164 '
+      'SELECT p.entity_id, p.raw_number, p.normalized_e164 '
       'FROM entity_phones p INNER JOIN entities e ON e.id = p.entity_id '
       'WHERE p.is_active = 1 AND e.is_archived = 0 '
       'AND e.merged_into_entity_id IS NULL '
@@ -82,7 +84,8 @@ class ImportRepository {
     final phonesByEntity = <String, List<String>>{};
     for (final phoneRow in phoneRows) {
       final phone = phoneRow['normalized_e164'] as String? ?? '';
-      if (phone.isNotEmpty) {
+      if (phone.isNotEmpty && PhoneIntelligenceEngine(defaultCountryCode: defaultCountryCode)
+          .classify(phoneRow['raw_number'] as String).plausible) {
         phonesByEntity.putIfAbsent(phoneRow['entity_id'] as String, () => <String>[]).add(phone);
       }
     }
@@ -99,6 +102,55 @@ class ImportRepository {
           );
         })
         .toList(growable: false);
+  }
+
+  Future<ImportAnalysis> prepare(ImportAnalysis analysis, List<ExistingEntityForDuplicate> existing) async {
+    final rows = await database.rawQuery('''
+SELECT i.source_row_hash, i.entity_id FROM import_job_items i
+JOIN import_jobs j ON j.id = i.job_id JOIN entities e ON e.id = i.entity_id
+WHERE i.source_row_hash IS NOT NULL AND i.action IN ('inserted','merged')
+AND j.status = 'committed' AND j.rollback_state = 'idle' AND e.merged_into_entity_id IS NULL
+''');
+    return planRecovery(analysis, existing, {
+      for (final row in rows) row['source_row_hash'] as String: row['entity_id'] as String,
+    });
+  }
+
+  Future<Map<PhoneSyntaxClass, int>> suspectKeyCounts() async {
+    final rows = await database.rawQuery('''
+SELECT p.raw_number FROM entity_phones p JOIN entities e ON e.id = p.entity_id
+WHERE p.normalized_e164 <> '' AND e.merged_into_entity_id IS NULL
+''');
+    final engine = PhoneIntelligenceEngine(defaultCountryCode: defaultCountryCode);
+    final counts = <PhoneSyntaxClass, int>{};
+    for (final row in rows) {
+      final result = engine.classify(row['raw_number'] as String);
+      if (!result.plausible) counts.update(result.syntaxClass, (n) => n + 1, ifAbsent: () => 1);
+    }
+    return counts;
+  }
+
+  // Give each occurrence a separate key per historical job, even when a
+  // multi-phone candidate generated multiple queue entries.
+  Future<Map<String, List<String>>> _pendingSources(DatabaseExecutor db) async {
+    final rows = await db.rawQuery('''
+SELECT id, job_id, source_candidate_id, source_row_json FROM number_triage_items
+WHERE status = 'pending' AND entity_id IS NULL AND source_row_json IS NOT NULL
+ORDER BY job_id, rowid
+''');
+    final result = <String, List<String>>{};
+    final jobs = <String?, SourceOccurrences>{};
+    final keys = <(String?, String), String>{};
+    for (final row in rows) {
+      final job = row['job_id'] as String?;
+      final candidate = row['source_candidate_id'] as String;
+      final key = keys.putIfAbsent((job, candidate), () {
+        final json = jsonDecode(row['source_row_json'] as String) as Map<String, Object?>;
+        return jobs.putIfAbsent(job, SourceOccurrences.new).next(ImportContactRow.fromJson(json));
+      });
+      result.putIfAbsent(key, () => <String>[]).add(row['id'] as String);
+    }
+    return result;
   }
 
   Future<String> createPreviewJob(ImportAnalysis analysis) async {
@@ -122,6 +174,7 @@ class ImportRepository {
         'created_at_utc': now,
       });
       for (final candidate in analysis.candidates) {
+        if (candidate.representedBy != null) continue;
         for (final match in candidate.matches) {
           batch.insert(
             'duplicate_candidates',
@@ -150,14 +203,14 @@ class ImportRepository {
       }
       await batch.commit(noResult: true);
 
-      final triageRows = _triageRowsFor(analysis, jobId, now);
+      final triageRows = _triageRowsFor(analysis, jobId, now, await _pendingSources(transaction));
       for (final chunk in ImportSqlLimits.chunkValues(triageRows)) {
         final triageBatch = transaction.batch();
         for (final row in chunk) {
           triageBatch.insert(
             'number_triage_items',
             row,
-            conflictAlgorithm: ConflictAlgorithm.ignore,
+            conflictAlgorithm: ConflictAlgorithm.abort,
           );
         }
         await triageBatch.commit(noResult: true);
@@ -170,20 +223,21 @@ class ImportRepository {
     ImportAnalysis analysis,
     String jobId,
     String now,
+    Map<String, List<String>> pending,
   ) {
+    final occurrences = SourceOccurrences();
     final rows = <Map<String, Object?>>[];
     for (final candidate in analysis.candidates) {
+      final key = occurrences.next(candidate.row);
+      if (candidate.representedBy != null || pending.containsKey(key)) continue;
       final sourceRowJson = jsonEncode(candidate.row.toJson());
       void addRow(
         TriageIssueType issueType,
         String rawNumber,
         String normalizedE164,
-        int index,
       ) {
         rows.add(<String, Object?>{
-          'id': UuidValue.stable(
-            'triage-$jobId-${candidate.candidateId}-${issueType.wireValue}-$index',
-          ),
+          'id': UuidValue.v4(),
           'job_id': jobId,
           'source_type': analysis.sourceType.wireValue,
           'source_label': analysis.sourceLabel,
@@ -208,12 +262,11 @@ class ImportRepository {
                 TriageIssueType.incompletePhone,
                 phone.rawNumber,
                 phone.normalizedE164,
-                index,
               );
             }
           }
         case ImportClassification.noPhone:
-          addRow(TriageIssueType.noPhone, '', '', 0);
+          addRow(TriageIssueType.noPhone, '', '');
         case ImportClassification.serviceCode:
           for (var index = 0; index < candidate.row.phones.length; index++) {
             final phone = candidate.row.phones[index];
@@ -222,7 +275,6 @@ class ImportRepository {
                 TriageIssueType.serviceCode,
                 phone.rawNumber,
                 phone.normalizedE164,
-                index,
               );
             }
           }
@@ -232,7 +284,6 @@ class ImportRepository {
             TriageIssueType.ambiguousDuplicate,
             phone?.rawNumber ?? '',
             phone?.normalizedE164 ?? '',
-            0,
           );
         case ImportClassification.newRecord:
         case ImportClassification.exactPhone:
@@ -275,10 +326,18 @@ class ImportRepository {
     if (job.status != ImportJobStatus.preview) {
       throw StateError('Import job $jobId is no longer a preview.');
     }
+    if (analysis.totalRows != job.totalRows || analysis.candidates.any((c) =>
+        (c.representedBy != null || c.classification == ImportClassification.serviceCode) &&
+        c.decision != ImportDecision.skip)) {
+      throw StateError('تغيّرت خطة الاستيراد؛ أعد المعاينة.');
+    }
     if (analysis.hasUnresolvedReview) {
       throw StateError('كل حالات التكرار تحتاج قراراً صريحاً قبل اعتماد الاستيراد.');
     }
 
+    final pending = await _pendingSources(database);
+    final occurrences = SourceOccurrences();
+    final targets = <String, String>{};
     var inserted = 0;
     var merged = 0;
     var skipped = 0;
@@ -321,6 +380,7 @@ class ImportRepository {
           switch (candidate.decision) {
             case ImportDecision.createNew:
               final queued = _buildNewEntity(candidate.row);
+              targets[candidate.candidateId] = queued.id;
               newEntities.add(queued);
               journals.add(
                 _QueuedImportJournal(
@@ -398,14 +458,16 @@ class ImportRepository {
               chunkOverwritten++;
             case ImportDecision.skip:
               final match = candidate.primaryMatch;
+              final kept = candidate.representedBy ?? match?.existingEntityId ?? targets[match?.matchedCandidateId];
+              if (kept != null) targets[candidate.candidateId] = kept;
               journals.add(
                 _QueuedImportJournal(
                   candidate: candidate,
                   action: ImportAction.skipped,
-                  entityId: match?.existingEntityId,
+                  entityId: kept,
                   snapshot: null,
                   resolveDuplicate: true,
-                  entityAId: match?.existingEntityId,
+                  entityAId: kept,
                   duplicateStatus: DuplicateCandidateStatus.dismissed,
                 ),
               );
@@ -416,9 +478,21 @@ class ImportRepository {
         }
         _queueNewEntityRows(batch, newEntities, tagCache, occupiedTagSlugs);
         for (final journal in journals) {
+          final candidate = journal.candidate;
+          final key = occurrences.next(candidate.row);
+          if (journal.action == ImportAction.inserted) {
+            for (final id in pending[key] ?? const <String>[]) {
+              batch.update('number_triage_items', <String, Object?>{
+                'status': 'promoted', 'entity_id': journal.entityId, 'resolved_at_utc': _nowUtc(),
+              }, where: "id = ? AND status = 'pending'", whereArgs: [id]);
+            }
+          }
           _queueJournalItem(
             batch,
             jobId: jobId,
+            hash: key,
+            incomingName: journal.action == ImportAction.skipped && candidate.matches.isNotEmpty
+                ? candidate.row.displayName : null,
             action: journal.action,
             entityId: journal.entityId,
             snapshot: journal.snapshot,
@@ -495,6 +569,16 @@ class ImportRepository {
       orderBy: 'created_at_utc ASC, id ASC',
     );
     await _refuseRollbackForMergedEntities(allItems);
+    // Legacy jobs have no hashes and never owned queue cleanup. Their source
+    // JSON must survive rollback, including after a subsequent recovery.
+    if (allItems.any((item) => item['source_row_hash'] != null)) {
+      final changed = await database.rawQuery('''
+SELECT 1 FROM number_triage_items t WHERE job_id = ? AND status = 'promoted'
+AND NOT EXISTS (SELECT 1 FROM import_job_items i WHERE i.job_id = t.job_id
+AND i.action = 'inserted' AND i.entity_id = t.entity_id) LIMIT 1
+''', [jobId]);
+      if (changed.isNotEmpty) throw StateError('تمت معالجة عناصر من الاستيراد لاحقاً؛ لا يمكن التراجع بأمان.');
+    }
     final pendingItems = allItems
         .where((item) => (item['rollback_state'] as String? ?? 'pending') != 'processed')
         .toList(growable: false);
@@ -578,6 +662,7 @@ class ImportRepository {
           final itemIds = chunk.map((item) => item['id'] as String).toList(growable: false);
           final itemPlaceholders = List<String>.filled(itemIds.length, '?').join(', ');
           final batch = transaction.batch();
+          _restoreQueue(batch, entityIds);
           _queueRollbackEntityDeletes(
             batch,
             entityIds,
@@ -663,6 +748,7 @@ class ImportRepository {
               }
             }
           }
+          _restoreQueue(batch, insertedIds);
           _queueRollbackEntityDeletes(
             batch,
             insertedIds,
@@ -703,6 +789,15 @@ class ImportRepository {
     await database.transaction<void>((transaction) async {
       await _finishRollback(transaction, jobId, allItems);
     });
+  }
+
+  void _restoreQueue(Batch batch, List<String> ids) {
+    for (final chunk in ImportSqlLimits.chunkValues(ids)) {
+      final binds = List.filled(chunk.length, '?').join(',');
+      batch.update('number_triage_items', <String, Object?>{
+        'entity_id': null, 'status': 'pending', 'resolved_at_utc': null,
+      }, where: "status = 'promoted' AND entity_id IN ($binds)", whereArgs: chunk);
+    }
   }
 
   void _queueRollbackEntityDeletes(
@@ -872,6 +967,9 @@ WHERE e.id IN ($placeholders)
     List<Map<String, Object?>> items,
   ) async {
     await _removeOrphanedSearchRows(transaction);
+    if (items.any((item) => item['source_row_hash'] != null)) {
+      await transaction.delete('number_triage_items', where: 'job_id = ?', whereArgs: [jobId]);
+    }
     final rollbackTime = _nowUtc();
     final auditEntity = await _findRollbackAuditEntity(transaction, items);
     final batch = transaction.batch();
@@ -937,9 +1035,10 @@ WHERE e.id IN ($placeholders)
       'given_name': row.givenName,
       'family_name': row.familyName,
       'organization_name': row.organization,
+      'email': row.emails.join(', '),
     };
     final phones = <Map<String, Object?>>[];
-    final usablePhones = row.phones.where((phone) => phone.normalizedE164.isNotEmpty).toList(growable: false);
+    final usablePhones = row.phones.where((phone) => !phone.isServiceCode && phone.rawNumber.trim().isNotEmpty).toList(growable: false);
     for (var index = 0; index < usablePhones.length; index++) {
       final phone = usablePhones[index];
       phones.add(<String, Object?>{
@@ -990,7 +1089,7 @@ WHERE e.id IN ($placeholders)
     _queueMultiRowInsert(
       batch,
       'person_profiles',
-      const <String>['entity_id', 'given_name', 'family_name', 'organization_name'],
+      const <String>['entity_id', 'given_name', 'family_name', 'organization_name', 'email'],
       entities.map((item) => item.profile).toList(growable: false),
     );
     _queueMultiRowInsert(
@@ -1043,6 +1142,8 @@ WHERE e.id IN ($placeholders)
   void _queueJournalItem(
     Batch batch, {
     required String jobId,
+    required String hash,
+    required String? incomingName,
     required ImportAction action,
     required String? entityId,
     required Map<String, Object?>? snapshot,
@@ -1050,6 +1151,8 @@ WHERE e.id IN ($placeholders)
     batch.insert('import_job_items', <String, Object?>{
       'id': UuidValue.v4(),
       'job_id': jobId,
+      'source_row_hash': hash,
+      'incoming_name': incomingName,
       'action': action.wireValue,
       'entity_id': entityId,
       'snapshot_before_json': snapshot == null ? null : jsonEncode(snapshot),

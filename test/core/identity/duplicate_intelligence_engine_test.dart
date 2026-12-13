@@ -61,12 +61,12 @@ void main() {
       inputs.add(DuplicateCandidateInput(
         id: exactA,
         displayName: 'Exact Phone Contact A $suffix',
-        normalizedPhones: <String>['+96777000${index.toString().padLeft(6, '0')}'],
+        normalizedPhones: <String>['+96777000${index.toString().padLeft(4, '0')}'],
       ));
       inputs.add(DuplicateCandidateInput(
         id: exactB,
         displayName: 'Exact Phone Contact B $suffix',
-        normalizedPhones: <String>['+96777000${index.toString().padLeft(6, '0')}'],
+        normalizedPhones: <String>['+96777000${index.toString().padLeft(4, '0')}'],
       ));
       expectedTier1.add('$exactA/$exactB');
 

@@ -28,6 +28,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
   late final TextEditingController _searchController;
   late String _query;
   late bool _showArchived;
+  bool _withoutPhone = false;
   TrustLevel? _trustFilter;
 
   @override
@@ -129,7 +130,9 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
             icon: const Icon(Icons.tune),
             onSelected: (filter) {
               setState(() {
+                _withoutPhone = filter == _ContactFilter.withoutPhone;
                 switch (filter) {
+                  case _ContactFilter.withoutPhone:
                   case _ContactFilter.all:
                     _showArchived = false;
                     _trustFilter = null;
@@ -146,6 +149,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
               });
             },
             itemBuilder: (context) => <PopupMenuEntry<_ContactFilter>>[
+              const PopupMenuItem(value: _ContactFilter.withoutPhone, child: Text('بدون رقم')),
               PopupMenuItem(value: _ContactFilter.all, child: Text(tr(context, 'النشطة', 'Active'))),
               PopupMenuItem(value: _ContactFilter.archived, child: Text(tr(context, 'المؤرشفة', 'Archived'))),
               PopupMenuItem(value: _ContactFilter.trusted, child: Text(tr(context, 'الموثوقة', 'Trusted'))),
@@ -193,6 +197,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
               }),
               data: (items) {
                 final filtered = items
+                    .where((item) => !_withoutPhone || item.phones.isEmpty)
                     .where((item) => _trustFilter == null || item.trustLevel == _trustFilter)
                     .where((item) =>
                         !_showArchived ||
@@ -216,7 +221,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
   }
 }
 
-enum _ContactFilter { all, archived, trusted, needsFollowUp }
+enum _ContactFilter { withoutPhone, all, archived, trusted, needsFollowUp }
 
 class _ContactsList extends StatelessWidget {
   final List<Contact> contacts;

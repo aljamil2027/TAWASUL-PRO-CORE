@@ -19,6 +19,8 @@ abstract class NumberTriageRepository {
 
   Future<int> deleteMany(Iterable<String> ids);
 
+  Future<void> chooseService(String id, ServiceChoice choice);
+
   Future<int> pendingCount();
 }
 
@@ -41,6 +43,8 @@ class SqlcipherNumberTriageRepository implements NumberTriageRepository {
       '(entity_id IS NULL OR entity_id IN (SELECT id FROM entities WHERE merged_into_entity_id IS NULL))',
     ];
     final args = <Object?>[TriageItemStatus.pending.wireValue];
+    where.add('service_choice = ?');
+    args.add(ServiceChoice.values.any((choice) => choice.name == filter.name) ? filter.name : '');
     final issueType = filter.issueType;
     if (issueType != null) {
       where.add('issue_type = ?');
@@ -56,9 +60,16 @@ class SqlcipherNumberTriageRepository implements NumberTriageRepository {
   }
 
   @override
+  Future<void> chooseService(String id, ServiceChoice choice) async {
+    final changed = await database.update('number_triage_items', {'service_choice': choice.name},
+        where: "id = ? AND status = 'pending' AND issue_type = 'service_code'", whereArgs: [id]);
+    if (changed != 1) throw StateError('لم يعد العنصر متاحاً');
+  }
+
+  @override
   Future<int> pendingCount() async {
     final rows = await database.rawQuery(
-      'SELECT COUNT(*) AS count FROM number_triage_items WHERE status = ? AND '
+      "SELECT COUNT(*) AS count FROM number_triage_items WHERE status = ? AND service_choice = '' AND "
       '(entity_id IS NULL OR entity_id IN (SELECT id FROM entities WHERE merged_into_entity_id IS NULL))',
       <Object?>[TriageItemStatus.pending.wireValue],
     );
