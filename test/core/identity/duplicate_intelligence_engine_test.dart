@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tawasul_pro/core/identity/duplicate_intelligence_engine.dart';
+import 'package:tawasul_pro/core/phone/phone_intelligence_engine.dart';
 
 void main() {
   test('plain DTO analysis runs all tiers without initiating a merge', () async {
@@ -121,10 +122,13 @@ void main() {
           displayName: index < denseCount
               ? 'Synthetic Common Household'
               : 'SyntheticDistinct${index.toString().padLeft(5, '0')}',
-          normalizedPhones: <String>['+967${index.toString().padLeft(9, '0')}'],
+          normalizedPhones: <String>['+96777${index.toString().padLeft(7, '0')}'],
         ),
         growable: false,
       );
+      const syntax = PhoneIntelligenceEngine();
+      expect(input.every((item) => syntax.classify(item.normalizedPhones.single).syntaxClass ==
+          PhoneSyntaxClass.plausibleLocal), isTrue);
       final durations = <int>[];
       var comparisons = 0;
       var skippedBucketCount = 0;
@@ -135,6 +139,7 @@ void main() {
         durations.add(stopwatch.elapsedMilliseconds);
         comparisons = result.fineGrainedComparisons;
         skippedBucketCount = result.skippedBucketCount;
+        expect(result.candidates.any((pair) => pair.reasonCode == 'near_phone_review_only'), isTrue);
         expect(comparisons, lessThanOrEqualTo(40 * length));
         expect(skippedBucketCount, greaterThan(0));
       }
