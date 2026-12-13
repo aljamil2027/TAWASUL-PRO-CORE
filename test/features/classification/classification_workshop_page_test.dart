@@ -203,7 +203,8 @@ void main() {
       inMemoryDatabasePath,
       options: OpenDatabaseOptions(singleInstance: false),
     );
-    await database.execute('CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at_utc TEXT NOT NULL)');
+    await DatabaseSchema.create(database, DatabaseSchema.version);
+    await DatabaseSchema.ensureSprint3ARuleSchema(database);
     await database.insert('app_settings', <String, Object?>{
       'key': 'sprint3a_adoption_summary_acked', 'value': '0', 'updated_at_utc': '2026-01-01T00:00:00Z',
     });
@@ -218,10 +219,18 @@ void main() {
           return summaryReads == 1 ? const <String, int>{'adopted': 4, 'added': 15} : null;
         }),
         classificationRepositoryProvider.overrideWith((ref) async => repository),
+        classificationRulesRepositoryProvider.overrideWith((ref) async => ClassificationRulesRepository(
+          database: database, categories: repository,
+        )),
         tagsProvider.overrideWith((ref) async => const <TagRecord>[]),
         importJobsProvider.overrideWith((ref) async => const <ImportJobRecord>[]),
         contactsProvider('').overrideWith((ref) async => const <Contact>[]),
         categoryCountsProvider.overrideWith((ref) async => const <String, int>{}),
+        classificationScanProvider.overrideWith((ref) async => const ClassificationScanResult(
+          suggestions: <ClassificationSuggestion>[], groupedCategoryCounts: <String, int>{},
+          ruleEvaluations: 0, eligibleContactsCount: 0, enabledRulesCount: 0,
+          alreadyAssignedPairs: 0, dismissedPairs: 0,
+        )),
         recentClassificationHistoryProvider.overrideWith((ref) async => const <Map<String, Object?>>[]),
       ],
       child: const MaterialApp(home: Directionality(textDirection: TextDirection.rtl, child: ClassificationWorkshopPage())),
@@ -253,6 +262,11 @@ void main() {
         contactsProvider('').overrideWith((ref) async => const <Contact>[]),
         categoryAdoptionSummaryProvider.overrideWith((ref) async => null),
         categoryCountsProvider.overrideWith((ref) async => const <String, int>{}),
+        classificationScanProvider.overrideWith((ref) async => const ClassificationScanResult(
+          suggestions: <ClassificationSuggestion>[], groupedCategoryCounts: <String, int>{},
+          ruleEvaluations: 0, eligibleContactsCount: 0, enabledRulesCount: 0,
+          alreadyAssignedPairs: 0, dismissedPairs: 0,
+        )),
         recentClassificationHistoryProvider.overrideWith((ref) async => const <Map<String, Object?>>[]),
       ],
       child: const MaterialApp(home: Directionality(textDirection: TextDirection.rtl, child: ClassificationWorkshopPage())),
