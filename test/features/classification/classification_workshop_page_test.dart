@@ -219,6 +219,8 @@ void main() {
   });
 
   testWidgets('RTL bulk control selects all matching rows, categorizes, exposes five trust tiers, and confirms reversible archive', (tester) async {
+    // ignore: avoid_print
+    print('BULK_WIDGET_TEST start');
     final repository = _FakeClassificationRepository(<WorkshopContact>[
       const WorkshopContact(id: 'bulk-a', displayName: 'ألف', primaryPhone: '', normalizedE164: '', operatorPrefix: '', tagNames: <String>[], importBatchId: ''),
       const WorkshopContact(id: 'bulk-b', displayName: 'باء', primaryPhone: '', normalizedE164: '', operatorPrefix: '', tagNames: <String>[], importBatchId: ''),
@@ -240,11 +242,17 @@ void main() {
       ],
       child: const MaterialApp(home: Directionality(textDirection: TextDirection.rtl, child: ClassificationWorkshopPage())),
     ));
+    // ignore: avoid_print
+    print('BULK_WIDGET_TEST pumped_widget');
     await tester.pumpAndSettle();
+    // ignore: avoid_print
+    print('BULK_WIDGET_TEST settled_initial');
     final selectAll = find.byKey(const ValueKey<String>('select-all-matching'));
     await tester.ensureVisible(selectAll);
     await tester.tap(selectAll);
     await tester.pumpAndSettle();
+    // ignore: avoid_print
+    print('BULK_WIDGET_TEST selected_all');
     expect(find.text('تم تحديد 2 جهة مطابقة للفلتر الحالي.'), findsOneWidget);
     final tag = find.byKey(const ValueKey<String>('workshop-tag'));
     await tester.ensureVisible(tag);
@@ -256,6 +264,8 @@ void main() {
     expect(repository.filterApplyCalls, 1);
     expect(repository.appliedIds, <String>['bulk-a', 'bulk-b']);
     expect(repository.lastTagName, 'تصنيف جماعي');
+    // ignore: avoid_print
+    print('BULK_WIDGET_TEST categorized');
 
     final trustPicker = find.byType(DropdownButtonFormField<TrustLevel>);
     await tester.ensureVisible(trustPicker);
@@ -266,6 +276,8 @@ void main() {
     }
     await tester.tap(find.text('ثقة جداً').last);
     await tester.pumpAndSettle();
+    // ignore: avoid_print
+    print('BULK_WIDGET_TEST trust_updated');
 
     await tester.ensureVisible(selectAll);
     await tester.tap(selectAll);
@@ -282,9 +294,11 @@ void main() {
     expect(find.text('تمت أرشفة 2 جهة بأمان.'), findsOneWidget);
     // ignore: avoid_print
     print('SPRINT3A_TEST_PASS RTL Select All matching, bulk categorize, five-tier trust picker, reversible archive confirmation');
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
   testWidgets('C15 RTL grouped suggestion approval shows match-strength badges and classification history', (tester) async {
+    // ignore: avoid_print
+    print('C15_WIDGET_TEST start');
     final database = await databaseFactoryFfi.openDatabase(
       inMemoryDatabasePath,
       options: OpenDatabaseOptions(singleInstance: false),
@@ -305,6 +319,8 @@ void main() {
       groupedCategoryCounts: const <String, int>{'الأصدقاء': 2},
       ruleEvaluations: 2, eligibleContactsCount: 2, enabledRulesCount: 1, alreadyAssignedPairs: 0, dismissedPairs: 0,
     );
+    // ignore: avoid_print
+    print('C15_WIDGET_TEST providers_ready');
     await tester.pumpWidget(ProviderScope(
       overrides: [
         classificationRepositoryProvider.overrideWith((ref) async => categories),
@@ -321,7 +337,11 @@ void main() {
       ],
       child: const MaterialApp(home: Directionality(textDirection: TextDirection.rtl, child: ClassificationWorkshopPage())),
     ));
+    // ignore: avoid_print
+    print('C15_WIDGET_TEST widget_pumped');
     await tester.pumpAndSettle();
+    // ignore: avoid_print
+    print('C15_WIDGET_TEST initial_settled');
     await tester.tap(find.text('قواعد التصنيف والاقتراحات'));
     await tester.pumpAndSettle();
     expect(find.text('قوة التطابق: جزئي'), findsOneWidget);
@@ -341,5 +361,5 @@ void main() {
     // ignore: avoid_print
     print('SPRINT3A_TEST_PASS C15 RTL grouped suggestion batch approval, قوة التطابق badge, and history view');
     await database.close();
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 }
