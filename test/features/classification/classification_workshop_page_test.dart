@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -305,8 +307,9 @@ void main() {
   testWidgets('C15 RTL grouped suggestion approval shows match-strength badges and classification history', (tester) async {
     // ignore: avoid_print
     print('C15_WIDGET_TEST start');
+    final directory = await Directory.systemTemp.createTemp('classification_widget_');
     final database = await databaseFactoryFfi.openDatabase(
-      inMemoryDatabasePath,
+      '${directory.path}/widget.sqlite',
       options: OpenDatabaseOptions(singleInstance: false),
     );
     await DatabaseSchema.create(database, DatabaseSchema.version);
@@ -373,5 +376,6 @@ void main() {
     // ignore: avoid_print
     print('SPRINT3A_TEST_PASS C15 RTL grouped suggestion batch approval, قوة التطابق badge, and history view');
     await database.close();
+    await directory.delete(recursive: true);
   }, timeout: const Timeout(Duration(seconds: 60)));
 }
