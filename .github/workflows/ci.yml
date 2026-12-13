@@ -63,6 +63,7 @@ jobs:
         with:
           name: tawasul-pro-bootstrap-diagnostics
           path: /tmp/bootstrap-android.log
+          retention-days: 2
           if-no-files-found: ignore
 
       - name: Resolve packages
@@ -210,6 +211,9 @@ jobs:
               'RTL one-time adoption banner': r'SPRINT3A_TEST_PASS RTL one-time ',
               'RTL bulk controls widget': r'SPRINT3A_TEST_PASS RTL Select All ',
           }
+          for label in ('exact_identity', 'recovery', 'prefix', 'quiet_lists', 'arabic', 'layout'):
+              required['PR7 ' + label] = 'PR7_TEST_PASS ' + label
+          required['PR7 recovery invariant'] = 'PR7_RECOVERY_REIMPORT created=373 triage=14 skipped=3946 sourceRows=4333 invariant=true'
           for label, pattern in required.items():
               matches = [line for line in tests if re.search(pattern, line)]
               if matches:
@@ -274,6 +278,7 @@ jobs:
         with:
           name: tawasul-pro-host-test-log
           path: /tmp/flutter-test.log
+          retention-days: 2
           if-no-files-found: ignore
 
       - name: Build debug APK
@@ -332,6 +337,7 @@ jobs:
         with:
           name: tawasul-pro-android-build-logs
           path: /tmp/flutter-build-*.log
+          retention-days: 2
           if-no-files-found: ignore
 
       - name: Verify launcher identity with AAPT2
@@ -410,14 +416,8 @@ jobs:
           print('AAPT2 logical launcher resources and shortened APK paths verified.')
           PY
 
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v6
-        with:
-          name: tawasul-pro-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
-          if-no-files-found: error
-
       - name: Upload release arm64 APK
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v6
         with:
           name: tawasul-pro-release-arm64-apk
@@ -491,6 +491,7 @@ jobs:
         with:
           name: tawasul-pro-proof-bootstrap-diagnostics
           path: /tmp/bootstrap-android.log
+          retention-days: 2
           if-no-files-found: ignore
 
       - name: Resolve packages
@@ -546,4 +547,5 @@ jobs:
         with:
           name: tawasul-pro-android-proof-log
           path: /tmp/android-proof.log
+          retention-days: 2
           if-no-files-found: ignore
