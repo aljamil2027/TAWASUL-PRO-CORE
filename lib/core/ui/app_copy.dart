@@ -66,3 +66,37 @@ String moreNumbers(int count) => switch (count) {
   _ when count % 100 >= 3 && count % 100 <= 10 => '${arabicDigits(count)} أرقام أخرى',
   _ => '${arabicDigits(count)} رقمًا آخر',
 };
+
+String localArabicTime(Object? value, {Duration? fixedOffset}) {
+  final parsed = DateTime.tryParse(value?.toString() ?? '');
+  if (parsed == null) return 'وقت غير متاح';
+  final local = fixedOffset == null ? parsed.toLocal() : parsed.toUtc().add(fixedOffset);
+  const months = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+  final hour = (local.hour + 11) % 12 + 1;
+  final minute = local.minute.toString().padLeft(2, '0');
+  return arabicDigits('${local.day} ${months[local.month - 1]} ${local.year} • $hour:$minute ${local.hour < 12 ? 'ص' : 'م'}');
+}
+
+String arabicKey(Object? key) => const {
+  'display_name':'الاسم', 'organization':'المؤسسة', 'job_title':'المسمى الوظيفي',
+  'city':'المدينة', 'email_domain':'نطاق البريد الإلكتروني', 'phone_syntax_class':'تصنيف الرقم',
+  'phone_prefix':'بادئة الرقم', 'notes':'الملاحظات', 'contains':'يحتوي على',
+  'starts_with':'يبدأ بـ', 'equals':'يساوي', 'honorific_match':'مطابقة اللقب',
+  'committed':'معتمد', 'preview':'معاينة', 'rolled_back':'تم التراجع', 'failed':'فشل',
+  'bulk':'إجراء جماعي', 'manual':'يدوي', 'app':'التطبيق', 'user':'المستخدم',
+  'assigned':'إضافة', 'removed':'إزالة', 'moved':'نقل', 'cleared':'مسح',
+  'assign':'إضافة', 'remove':'إزالة', 'move':'نقل', 'clear':'مسح', 'import':'استيراد',
+  'rule':'قاعدة', 'suggestion':'اقتراح', 'active':'نشط', 'archived':'مؤرشف', 'inactive':'غير نشط',
+  'ussdServiceCode':'كود خدمة', 'incomplete':'غير مكتمل', 'invalidUnverifiable':'غير صالح',
+  'plausibleLocal':'صالح محلياً', 'plausibleInternational':'صالح دولياً',
+}[key] ?? 'غير محدد';
+
+String eventCopy(TimelineEventRecord event) {
+  if (event.eventType == 'phone_status_changed') return arabicKey(event.description);
+  if (event.eventType != 'trust_changed') return event.description;
+  final lines = event.description.split('\n');
+  final levels = lines.first.split(' → ');
+  if (levels.length != 2) return 'تغيير مستوى الثقة';
+  lines.first = levels.map((value) => trustLevelArabicLabel(trustLevelFromValue(value))).join(' → ');
+  return lines.join('\n');
+}

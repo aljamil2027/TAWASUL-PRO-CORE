@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/app_providers.dart';
 import '../../../core/identity/duplicate_intelligence_engine.dart';
 import '../../../core/identity/soft_merge_repository.dart';
+import '../../../core/ui/app_copy.dart';
 import '../../../core/ui/ltr_text.dart';
 
 class DuplicateIntelligencePage extends ConsumerStatefulWidget {
@@ -48,8 +49,8 @@ class _DuplicateIntelligencePageState extends ConsumerState<DuplicateIntelligenc
       ref.invalidate(archivedContactsProvider);
       ref.invalidate(timelineEventsProvider);
       setState(() {});
-    } catch (error) {
-      if (mounted) setState(() => _message = error.toString());
+    } catch (_) {
+      if (mounted) setState(() => _message = 'تعذّر إكمال العملية. حاول مرة أخرى.');
     }
   }
 
@@ -70,8 +71,8 @@ class _DuplicateIntelligencePageState extends ConsumerState<DuplicateIntelligenc
         _conflictingMergeId = mergeId;
         _message = 'تعارض: عُدّل الشخص الباقي بعد الدمج. لم تُمس التعديلات؛ اختر الاستعادة الجزئية للسجل المدمج.';
       });
-    } catch (error) {
-      if (mounted) setState(() => _message = error.toString());
+    } catch (_) {
+      if (mounted) setState(() => _message = 'تعذّر إكمال العملية. حاول مرة أخرى.');
     }
   }
 
@@ -87,8 +88,8 @@ class _DuplicateIntelligencePageState extends ConsumerState<DuplicateIntelligenc
       ref.invalidate(duplicateReviewSnapshotProvider);
       ref.invalidate(contactsProvider);
       setState(() {});
-    } catch (error) {
-      if (mounted) setState(() => _message = error.toString());
+    } catch (_) {
+      if (mounted) setState(() => _message = 'تعذّر إكمال العملية. حاول مرة أخرى.');
     }
   }
 
@@ -99,7 +100,7 @@ class _DuplicateIntelligencePageState extends ConsumerState<DuplicateIntelligenc
       appBar: AppBar(title: const Text('مراجعة التكرارات والدمج الآمن')),
       body: snapshot.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) => Center(child: Text(error.toString())),
+        error: (error, _) => Center(child: Text('تعذّر إكمال العملية. حاول مرة أخرى.')),
         data: (review) => Column(
           children: <Widget>[
             if (review.analysis.skippedBucketCount > 0)
@@ -227,7 +228,7 @@ class _MergeHistoryPanel extends ConsumerWidget {
               final id = merge['merge_id'] as String;
               return ListTile(
                 dense: true,
-                title: Text('دمج قابل للتراجع • ${merge['merged_at_utc']}'),
+                title: Text('دمج قابل للتراجع • ${localArabicTime(merge['merged_at_utc'])}'),
                 subtitle: Row(
                   children: <Widget>[
                     TextButton(onPressed: () => onUndo(id), child: const Text('تراجع كامل')),

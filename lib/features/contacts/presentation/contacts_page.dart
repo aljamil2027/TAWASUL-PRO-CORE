@@ -388,7 +388,7 @@ class _ErrorState extends StatelessWidget {
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
-            Text(error.toString(), textAlign: TextAlign.center),
+            Text('تعذّر إكمال العملية. حاول مرة أخرى.', textAlign: TextAlign.center),
             const SizedBox(height: 16),
             OutlinedButton.icon(
               onPressed: onRetry,

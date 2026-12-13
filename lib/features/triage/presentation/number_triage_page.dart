@@ -72,13 +72,13 @@ class _NumberTriagePageState extends ConsumerState<NumberTriagePage> {
         _message = 'تمت ترقية الرقم إلى جهة اتصال نشطة.';
       });
       ref.invalidate(triageItemsProvider(_filter));
-    } catch (error) {
+    } catch (_) {
       if (!mounted) {
         return;
       }
       setState(() {
         _busy = false;
-        _message = error.toString();
+        _message = 'تعذّر إكمال العملية. حاول مرة أخرى.';
       });
     }
   }
@@ -131,11 +131,11 @@ class _NumberTriagePageState extends ConsumerState<NumberTriagePage> {
         _message = 'تم ربط الرقم بالشخص المحدد مع حفظ سجل الملكية والهوية.';
       });
       ref.invalidate(triageItemsProvider(_filter));
-    } catch (error) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _message = error.toString();
+        _message = 'تعذّر إكمال العملية. حاول مرة أخرى.';
       });
     }
   }
@@ -180,13 +180,13 @@ class _NumberTriagePageState extends ConsumerState<NumberTriagePage> {
         _message = 'تم حذف $count من الأرقام غير الصالحة.';
       });
       ref.invalidate(triageItemsProvider(_filter));
-    } catch (error) {
+    } catch (_) {
       if (!mounted) {
         return;
       }
       setState(() {
         _busy = false;
-        _message = error.toString();
+        _message = 'تعذّر إكمال العملية. حاول مرة أخرى.';
       });
     }
   }
@@ -244,7 +244,7 @@ class _NumberTriagePageState extends ConsumerState<NumberTriagePage> {
           Expanded(
             child: items.when(
               loading: () => const Center(child: CircularProgressIndicator()),
-              error: (error, _) => Center(child: Text(error.toString())),
+              error: (error, _) => Center(child: Text('تعذّر إكمال العملية. حاول مرة أخرى.')),
               data: (values) {
                 if (values.isEmpty) {
                   return const Center(child: Text('لا توجد أرقام معلّقة في هذا الفلتر.'));

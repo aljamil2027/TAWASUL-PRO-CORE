@@ -370,7 +370,7 @@ class _InlineError extends StatelessWidget {
       child: ListTile(
         leading: Icon(Icons.error_outline, color: Theme.of(context).colorScheme.error),
         title: Text(tr(context, 'تعذر تحميل البيانات', 'Could not load data')),
-        subtitle: Text(error.toString()),
+        subtitle: Text('تعذّر إكمال العملية. حاول مرة أخرى.'),
       ),
     );
   }

@@ -63,8 +63,8 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
         _selectedIds.clear();
         _message = 'تم تحديد $count جهة مطابقة للفلتر الحالي.';
       });
-    } catch (error) {
-      if (mounted) setState(() { _busy = false; _message = error.toString(); });
+    } catch (_) {
+      if (mounted) setState(() { _busy = false; _message = 'تعذّر إكمال العملية. حاول مرة أخرى.'; });
     }
   }
 
@@ -99,8 +99,8 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
         _message = 'تم تطبيق الإجراء على $count جهة.';
       });
       _invalidateClassification();
-    } catch (error) {
-      if (mounted) setState(() { _busy = false; _message = error.toString(); });
+    } catch (_) {
+      if (mounted) setState(() { _busy = false; _message = 'تعذّر إكمال العملية. حاول مرة أخرى.'; });
     }
   }
 
@@ -145,8 +145,8 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
       if (!mounted) return;
       setState(() { _busy = false; _selectedIds.clear(); _allMatchingSelected = false; _message = 'تم تحديث مستوى الثقة لـ $changed جهة.'; });
       _invalidateClassification();
-    } catch (error) {
-      if (mounted) setState(() { _busy = false; _message = error.toString(); });
+    } catch (_) {
+      if (mounted) setState(() { _busy = false; _message = 'تعذّر إكمال العملية. حاول مرة أخرى.'; });
     }
   }
 
@@ -166,8 +166,8 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
       if (!mounted) return;
       setState(() { _busy = false; _selectedIds.clear(); _allMatchingSelected = false; _message = 'تمت أرشفة $archived جهة بأمان.'; });
       _invalidateClassification();
-    } catch (error) {
-      if (mounted) setState(() { _busy = false; _message = error.toString(); });
+    } catch (_) {
+      if (mounted) setState(() { _busy = false; _message = 'تعذّر إكمال العملية. حاول مرة أخرى.'; });
     }
   }
 
@@ -194,8 +194,8 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
       if (!mounted) return;
       setState(() => _message = 'تم إنشاء ملف التصدير محلياً.');
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: LtrText(path.basename(file.path))));
-    } catch (error) {
-      if (mounted) setState(() => _message = error.toString());
+    } catch (_) {
+      if (mounted) setState(() => _message = 'تعذّر إكمال العملية. حاول مرة أخرى.');
     }
   }
 
@@ -296,7 +296,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
                       TextFormField(
                         key: const ValueKey<String>('workshop-search'),
                         initialValue: _filter.query,
-                        decoration: const InputDecoration(labelText: 'بحث FTS5', isDense: true),
+                        decoration: const InputDecoration(labelText: 'البحث النصي', isDense: true),
                         onFieldSubmitted: (value) => _updateFilter(WorkshopFilter(scope: WorkshopScope.ftsSearch, query: value.trim())),
                       ),
                     if (_filter.scope == WorkshopScope.operatorPrefix)
@@ -433,7 +433,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
         if (_message != null) Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3), child: Text(_message!)),
         Expanded(flex: 2, child: contacts.when(
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, _) => Center(child: Text(error.toString())),
+          error: (error, _) => Center(child: Text('تعذّر إكمال العملية. حاول مرة أخرى.')),
           data: (items) => items.isEmpty
               ? const Center(child: Text('لا توجد جهات اتصال مطابقة لهذا الفلتر.'))
               : ListView.separated(
@@ -478,18 +478,18 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
         data: (items) => Column(children: items.map((rule) => Card(
           child: ListTile(
             title: Text(rule.name),
-            subtitle: Text('${rule.matchField} · ${rule.matchOperator} · ${rule.matchPattern}'),
+            subtitle: Text('${arabicKey(rule.matchField)} · ${arabicKey(rule.matchOperator)} · ${rule.matchField == 'phone_syntax_class' ? arabicKey(rule.matchPattern) : rule.matchPattern}'),
             leading: Switch(value: rule.isEnabled, onChanged: (value) => _setRuleEnabled(rule.id, value)),
             trailing: IconButton(onPressed: () => _deleteRule(rule.id), icon: const Icon(Icons.delete_outline)),
           ),
         )).toList(growable: false)),
         loading: () => const LinearProgressIndicator(),
-        error: (error, _) => Text(error.toString()),
+        error: (error, _) => Text('تعذّر إكمال العملية. حاول مرة أخرى.'),
       ),
       const SizedBox(height: 10),
       scan.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) => Text(error.toString()),
+        error: (error, _) => Text('تعذّر إكمال العملية. حاول مرة أخرى.'),
         data: (result) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: <Widget>[
           Text(result.groupedCategoryCounts.entries.map((entry) => 'تم العثور على ${entry.value} في ${entry.key}').join('، ')),
           Text('تقييمات القواعد: ${result.ruleEvaluations}'),
@@ -520,7 +520,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
     final history = ref.watch(recentClassificationHistoryProvider);
     return history.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (error, _) => Center(child: Text(error.toString())),
+      error: (error, _) => Center(child: Text('تعذّر إكمال العملية. حاول مرة أخرى.')),
       data: (rows) => rows.isEmpty
           ? const Center(child: Text('لا يوجد سجل تصنيف بعد.'))
           : ListView.builder(
@@ -529,8 +529,8 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
                 final row = rows[index];
                 return ListTile(
                   leading: const Icon(Icons.history),
-                  title: Text('${row['action']} · ${row['category_name_snapshot']}'),
-                  subtitle: Text('${row['source']} · ${row['changed_at_utc']}'),
+                  title: Text('${arabicKey(row['action'])} · ${row['category_name_snapshot']}'),
+                  subtitle: Text('${arabicKey(row['source'])} · ${localArabicTime(row['changed_at_utc'])}'),
                 );
               },
             ),
@@ -614,8 +614,8 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
         TextField(controller: nameController, decoration: const InputDecoration(labelText: 'اسم القاعدة')),
         TextField(controller: patternController, decoration: const InputDecoration(labelText: 'نمط المطابقة')),
         DropdownButtonFormField<String>(initialValue: categoryId, items: tags.map((tag) => DropdownMenuItem(value: tag.id, child: Text(tag.name))).toList(), onChanged: (value) { if (value != null) setDialogState(() => categoryId = value); }),
-        DropdownButtonFormField<String>(initialValue: field, items: const <String>['display_name','organization','job_title','city','email_domain','phone_syntax_class','phone_prefix','notes'].map((value) => DropdownMenuItem(value: value, child: Text(value))).toList(), onChanged: (value) { if (value != null) setDialogState(() => field = value); }),
-        DropdownButtonFormField<String>(initialValue: matchOperator, items: const <String>['contains','starts_with','equals','honorific_match'].map((value) => DropdownMenuItem(value: value, child: Text(value))).toList(), onChanged: (value) { if (value != null) setDialogState(() => matchOperator = value); }),
+        DropdownButtonFormField<String>(initialValue: field, items: const <String>['display_name','organization','job_title','city','email_domain','phone_syntax_class','phone_prefix','notes'].map((value) => DropdownMenuItem(value: value, child: Text(arabicKey(value)))).toList(), onChanged: (value) { if (value != null) setDialogState(() => field = value); }),
+        DropdownButtonFormField<String>(initialValue: matchOperator, items: const <String>['contains','starts_with','equals','honorific_match'].map((value) => DropdownMenuItem(value: value, child: Text(arabicKey(value)))).toList(), onChanged: (value) { if (value != null) setDialogState(() => matchOperator = value); }),
         DropdownButtonFormField<String?>(initialValue: appliesTo, items: const <DropdownMenuItem<String?>>[
           DropdownMenuItem(value: null, child: Text('كل أنواع الجهات')),
           DropdownMenuItem(value: 'person', child: Text('person')),
@@ -709,7 +709,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
         WorkshopScope.uncategorized => 'غير مصنف',
         WorkshopScope.importBatch => 'حسب دفعة',
         WorkshopScope.operatorPrefix => 'حسب البادئة',
-        WorkshopScope.ftsSearch => 'بحث FTS5',
+        WorkshopScope.ftsSearch => 'البحث النصي',
         WorkshopScope.category => 'حسب التصنيف',
         WorkshopScope.trustTier => 'حسب الثقة',
       };

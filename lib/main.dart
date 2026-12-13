@@ -149,7 +149,7 @@ class StartupError extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              error.toString(),
+              'تعذّر إكمال العملية. حاول مرة أخرى.',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodySmall,
             ),

@@ -65,8 +65,8 @@ class _PhoneSortingCenterPageState extends ConsumerState<PhoneSortingCenterPage>
       await repository.correctNumber(record.id, controller.text, ussdOverridden: overrideUssd);
       setState(() => _message = 'تم حفظ التصحيح دون تغيير سجل الرقم الأصلي قبل هذه المراجعة.');
       await _refresh();
-    } catch (error) {
-      setState(() => _message = error.toString());
+    } catch (_) {
+      setState(() => _message = 'تعذّر إكمال العملية. حاول مرة أخرى.');
     } finally {
       controller.dispose();
     }
@@ -78,8 +78,8 @@ class _PhoneSortingCenterPageState extends ConsumerState<PhoneSortingCenterPage>
       final repository = await ref.read(phoneSortingRepositoryProvider.future);
       await repository.changeType(record.id, value);
       await _refresh();
-    } catch (error) {
-      if (mounted) setState(() => _message = error.toString());
+    } catch (_) {
+      if (mounted) setState(() => _message = 'تعذّر إكمال العملية. حاول مرة أخرى.');
     }
   }
 
@@ -128,8 +128,8 @@ class _PhoneSortingCenterPageState extends ConsumerState<PhoneSortingCenterPage>
         );
         setState(() => _message = 'تم النقل داخل معاملة واحدة مع حفظ سجل الملكية والهوية.');
         await _refresh();
-      } catch (error) {
-        setState(() => _message = error.toString());
+      } catch (_) {
+        setState(() => _message = 'تعذّر إكمال العملية. حاول مرة أخرى.');
       }
     }
     reasonController.dispose();
@@ -155,7 +155,7 @@ class _PhoneSortingCenterPageState extends ConsumerState<PhoneSortingCenterPage>
               ...history.map((entry) => ListTile(
                 dense: true,
                 title: Text('${entry.previousOwnerName} ← ${entry.currentOwnerName}'),
-                subtitle: Text('${entry.changedAt} • ${entry.reason}'),
+                subtitle: Text('${localArabicTime(entry.changedAt)} • ${entry.reason}'),
               )),
             ],
           ),
@@ -195,7 +195,7 @@ class _PhoneSortingCenterPageState extends ConsumerState<PhoneSortingCenterPage>
         children: <Widget>[
           counts.when(
             loading: () => const LinearProgressIndicator(),
-            error: (error, _) => Text(error.toString()),
+            error: (error, _) => Text('تعذّر إكمال العملية. حاول مرة أخرى.'),
             data: (values) => SizedBox(
               height: 52,
               child: ListView(
@@ -220,7 +220,7 @@ class _PhoneSortingCenterPageState extends ConsumerState<PhoneSortingCenterPage>
           Expanded(
             child: rows.when(
               loading: () => const Center(child: CircularProgressIndicator()),
-              error: (error, _) => Center(child: Text(error.toString())),
+              error: (error, _) => Center(child: Text('تعذّر إكمال العملية. حاول مرة أخرى.')),
               data: (values) => _filter == PhoneSortingFilter.unlinked
                   ? Center(
                       child: Column(
@@ -231,7 +231,7 @@ class _PhoneSortingCenterPageState extends ConsumerState<PhoneSortingCenterPage>
                           FilledButton.icon(
                             onPressed: () => Navigator.of(context).maybePop(),
                             icon: const Icon(Icons.arrow_back),
-                            label: const Text('العودة إلى قائمة الأرقام الواردة'),
+                            label: const Text('العودة إلى مراجعة الاستيراد'),
                           ),
                         ],
                       ),

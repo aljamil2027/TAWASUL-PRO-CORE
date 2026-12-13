@@ -391,7 +391,7 @@ class _ContactFormPageState extends ConsumerState<ContactFormPage> {
             const SizedBox(height: 8),
             tags.when(
               loading: () => const LinearProgressIndicator(),
-              error: (error, _) => Text(error.toString()),
+              error: (error, _) => Text('تعذّر إكمال العملية. حاول مرة أخرى.'),
               data: (items) => _ChoiceChips(
                 labels: items.map((item) => item.name).toList(growable: false),
                 selected: _selectedTags,
@@ -409,7 +409,7 @@ class _ContactFormPageState extends ConsumerState<ContactFormPage> {
             const SizedBox(height: 8),
             domains.when(
               loading: () => const LinearProgressIndicator(),
-              error: (error, _) => Text(error.toString()),
+              error: (error, _) => Text('تعذّر إكمال العملية. حاول مرة أخرى.'),
               data: (items) => _ChoiceChips(
                 labels: items.map((item) => item.name).toList(growable: false),
                 selected: _selectedDomains,
@@ -495,10 +495,10 @@ class _ContactFormPageState extends ConsumerState<ContactFormPage> {
       if (mounted) {
         setState(() => _avatarPath = target.path);
       }
-    } catch (error) {
+    } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(error.toString())),
+          SnackBar(content: Text('تعذّر إكمال العملية. حاول مرة أخرى.')),
         );
       }
     }
@@ -658,10 +658,10 @@ class _ContactFormPageState extends ConsumerState<ContactFormPage> {
       if (mounted) {
         Navigator.of(context).pop(true);
       }
-    } catch (error) {
+    } catch (_) {
       if (mounted) {
         setState(() => _saving = false);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString())));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذّر إكمال العملية. حاول مرة أخرى.')));
       }
     }
   }

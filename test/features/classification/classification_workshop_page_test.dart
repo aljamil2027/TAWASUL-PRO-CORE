@@ -146,7 +146,7 @@ void main() {
     expect(find.text('مركز التحكم بالجهات'), findsOneWidget);
     expect(find.text('تم تبنّي 2 تصنيفاً قائماً وإضافة 17 تصنيفاً افتراضياً'), findsOneWidget);
     expect(find.text('بدون تصنيف'), findsWidgets);
-    expect(find.text('بحث FTS5'), findsOneWidget);
+    expect(find.text('البحث النصي'), findsOneWidget);
     expect(find.text('تطبيق'), findsOneWidget);
     expect(find.text('أحمد'), findsOneWidget);
 
@@ -337,8 +337,10 @@ void main() {
     expect(find.textContaining('confidenceScore'), findsNothing);
     await tester.tap(find.text('سجل التصنيف'));
     await tester.pumpAndSettle();
-    expect(find.text('assigned · الأصدقاء'), findsOneWidget);
-    expect(find.text('bulk · 2026-01-02T00:00:00Z'), findsOneWidget);
+    expect(find.text('إضافة · الأصدقاء'), findsOneWidget);
+    expect(find.textContaining('إجراء جماعي · '), findsOneWidget);
+    expect(find.textContaining('يناير ٢٠٢٦'), findsOneWidget);
+    expect(find.textContaining('2026-01-02T00:00:00Z'), findsNothing);
     // ignore: avoid_print
     print('SPRINT3A_TEST_PASS C15 RTL grouped suggestions, قوة التطابق badge without confidenceScore, and history view');
   }, timeout: const Timeout(Duration(seconds: 60)));

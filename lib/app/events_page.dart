@@ -21,7 +21,7 @@ class EventsPage extends ConsumerWidget {
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Text(
-              '${tr(context, 'تعذر تحميل السجل', 'Could not load timeline')}: $error',
+              tr(context, 'تعذر تحميل السجل', 'Could not load timeline'),
               textAlign: TextAlign.center,
             ),
           ),
@@ -83,7 +83,7 @@ class _TimelineList extends StatelessWidget {
             ),
             title: Text(event.title),
             subtitle: Text(
-              '${event.description}\n${_displayUtc(event.occurredAtUtc)}',
+              '${eventCopy(event)}\n${localArabicTime(event.occurredAtUtc)}',
             ),
             isThreeLine: true,
             trailing: event.isVerified
@@ -109,17 +109,5 @@ class _TimelineList extends StatelessWidget {
       return Icons.verified_user_outlined;
     }
     return Icons.person_outline;
-  }
-
-  static String _displayUtc(String value) {
-    final parsed = DateTime.tryParse(value)?.toLocal();
-    if (parsed == null) {
-      return value;
-    }
-    final month = parsed.month.toString().padLeft(2, '0');
-    final day = parsed.day.toString().padLeft(2, '0');
-    final hour = parsed.hour.toString().padLeft(2, '0');
-    final minute = parsed.minute.toString().padLeft(2, '0');
-    return '$day/$month/${parsed.year} $hour:$minute';
   }
 }

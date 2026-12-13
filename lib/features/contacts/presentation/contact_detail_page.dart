@@ -331,10 +331,10 @@ class _DetailsTab extends ConsumerWidget {
                     ),
                     subtitle: Text(
                       <String>[
-                        row.changedAt,
+                        localArabicTime(row.changedAt),
                         if (row.reason.isNotEmpty) row.reason,
                         if (row.note.isNotEmpty) row.note,
-                        row.changedBy,
+                        arabicKey(row.changedBy),
                       ].join('\n'),
                     ),
                   ),
@@ -436,9 +436,9 @@ class _DetailsTab extends ConsumerWidget {
       if (context.mounted) {
         _showMessage(context, tr(context, 'تم تحديث حالة الرقم', 'Number status updated'));
       }
-    } catch (error) {
+    } catch (_) {
       if (context.mounted) {
-        _showMessage(context, error.toString());
+        _showMessage(context, 'تعذّر إكمال العملية. حاول مرة أخرى.');
       }
     }
   }
@@ -568,9 +568,9 @@ class _DetailsTab extends ConsumerWidget {
       ref.invalidate(contactDetailProvider(contact.id));
       ref.invalidate(contactsProvider(''));
       ref.invalidate(archivedContactsProvider);
-    } catch (error) {
+    } catch (_) {
       if (context.mounted) {
-        _showMessage(context, error.toString());
+        _showMessage(context, 'تعذّر إكمال العملية. حاول مرة أخرى.');
       }
     }
   }
@@ -586,9 +586,9 @@ class _DetailsTab extends ConsumerWidget {
       ref.invalidate(contactDetailProvider(contact.id));
       ref.invalidate(contactsProvider(''));
       ref.invalidate(archivedContactsProvider);
-    } catch (error) {
+    } catch (_) {
       if (context.mounted) {
-        _showMessage(context, error.toString());
+        _showMessage(context, 'تعذّر إكمال العملية. حاول مرة أخرى.');
       }
     }
   }
@@ -690,9 +690,9 @@ class _DetailsTab extends ConsumerWidget {
       if (context.mounted) {
         _showMessage(context, tr(context, 'تم تحديث مستوى الثقة', 'Trust level updated'));
       }
-    } catch (error) {
+    } catch (_) {
       if (context.mounted) {
-        _showMessage(context, error.toString());
+        _showMessage(context, 'تعذّر إكمال العملية. حاول مرة أخرى.');
       }
     }
   }
@@ -716,7 +716,7 @@ class _HistoryTab extends ConsumerWidget {
         trust.hasError ||
         classification.hasError) {
       return Center(
-        child: Text('${events.error ?? ownership.error ?? identity.error ?? trust.error ?? classification.error}'),
+        child: Text('تعذّر تحميل السجل.'),
       );
     }
     if (!events.hasValue ||
@@ -733,7 +733,7 @@ class _HistoryTab extends ConsumerWidget {
           _HistoryTile(
             icon: Icons.timeline_outlined,
             title: event.title,
-            subtitle: Text('${event.description}\n${event.occurredAtUtc}'),
+            subtitle: Text('${eventCopy(event)}\n${localArabicTime(event.occurredAtUtc)}'),
           ),
         ),
       for (final row in ownership.value!)
@@ -772,8 +772,8 @@ class _HistoryTab extends ConsumerWidget {
           _epochMs(row['changed_at_utc'] as String? ?? ''),
           _HistoryTile(
             icon: Icons.category_outlined,
-            title: '${row['action']} · ${row['category_name_snapshot']}',
-            subtitle: Text('${row['source']} · ${row['changed_at_utc']}'),
+            title: '${arabicKey(row['action'])} · ${row['category_name_snapshot']}',
+            subtitle: Text('${arabicKey(row['source'])} · ${localArabicTime(row['changed_at_utc'])}'),
           ),
         ),
       for (final row in trust.value!)
@@ -791,7 +791,7 @@ class _HistoryTab extends ConsumerWidget {
                       ? trustLevelLabel(context, row.newLevel)
                       : '${trustLevelLabel(context, row.oldLevel!)} → ${trustLevelLabel(context, row.newLevel)}',
                 ),
-                Text(row.changedAt),
+                Text(localArabicTime(row.changedAt)),
                 if (row.reason.isNotEmpty) Text(row.reason),
               ],
             ),
@@ -973,9 +973,9 @@ class _HistoryTab extends ConsumerWidget {
       if (context.mounted) {
         _showMessage(context, tr(context, 'تم تسجيل تغيير الملكية', 'Ownership change recorded'));
       }
-    } catch (error) {
+    } catch (_) {
       if (context.mounted) {
-        _showMessage(context, error.toString());
+        _showMessage(context, 'تعذّر إكمال العملية. حاول مرة أخرى.');
       }
     }
   }

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/app_providers.dart';
+import '../../../core/ui/app_copy.dart';
 import '../../../core/ui/ltr_text.dart';
 import '../../classification/presentation/classification_workshop_page.dart';
 import '../../contacts/presentation/duplicate_intelligence_page.dart';
@@ -282,8 +283,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     if (error is TimeoutException) {
       return 'انتهت مهلة تجهيز الاستيراد. لم يتم تغيير أي بيانات. اضغط إعادة المحاولة.';
     }
-    final message = error.toString().replaceFirst(RegExp(r'^Bad state:\s*'), '').trim();
-    return message.isEmpty ? 'تعذر إكمال العملية محلياً.' : message;
+    return 'تعذّر إكمال العملية. راجع سجل الاستيراد قبل إعادة المحاولة.';
   }
 
   Future<void> _openAppSettings() async {
@@ -1237,7 +1237,7 @@ class ImportHistorySection extends ConsumerWidget {
         const SizedBox(height: 8),
         jobs.when(
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, _) => Text(error.toString()),
+          error: (error, _) => Text('تعذّر إكمال العملية. حاول مرة أخرى.'),
           data: (items) {
             if (items.isEmpty) {
               return const Text('لا توجد عمليات بعد.');
@@ -1251,7 +1251,7 @@ class ImportHistorySection extends ConsumerWidget {
                         // Filenames such as `جهات الاتصال.vcf` must not invert
                         // their extension in the RTL history list.
                         title: LtrText(job.sourceLabel),
-                        subtitle: Text('${job.status.wireValue} • ${job.totalRows} صف • جديد ${job.insertedCount} • دمج ${job.mergedCount} • تخطي ${job.skippedCount}'),
+                        subtitle: Text('${arabicKey(job.status.wireValue)} • ${job.totalRows} صف • جديد ${job.insertedCount} • دمج ${job.mergedCount} • تخطي ${job.skippedCount}'),
                         trailing: job.status == ImportJobStatus.committed
                             ? TextButton(
                                 onPressed: busy ? null : () => onRollback(job),
