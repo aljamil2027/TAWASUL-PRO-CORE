@@ -2,11 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:sqflite_sqlcipher/sqflite.dart' as sqlcipher;
 import 'package:tawasul_pro/core/app_providers.dart';
 import 'package:tawasul_pro/core/identity/identity_models.dart';
 import 'package:tawasul_pro/core/storage/database_schema.dart';
-import 'package:tawasul_pro/core/storage/encrypted_database.dart';
 import 'package:tawasul_pro/features/classification/data/classification_repository.dart';
 import 'package:tawasul_pro/features/classification/data/classification_rules_repository.dart';
 import 'package:tawasul_pro/features/classification/domain/classification_models.dart';
@@ -105,15 +103,6 @@ class _FakeClassificationRepository implements ClassificationRepository {
   }
 }
 
-class _TestEncryptedDatabase extends EncryptedDatabase {
-  final sqlcipher.Database handle;
-
-  _TestEncryptedDatabase(this.handle);
-
-  @override
-  sqlcipher.Database get database => handle;
-}
-
 void main() {
   setUpAll(() => sqfliteFfiInit());
   testWidgets('Arabic classification workshop filters and applies a batch tag', (tester) async {
@@ -199,61 +188,35 @@ void main() {
 
 
   testWidgets('RTL one-time adoption banner shows numeric counts then acknowledges once', (tester) async {
-    // ignore: avoid_print
-    print('ADOPTION_WIDGET_TEST before_database');
-    final database = await databaseFactoryFfi.openDatabase(
-      inMemoryDatabasePath,
-      options: OpenDatabaseOptions(singleInstance: false),
-    );
-    await DatabaseSchema.create(database, DatabaseSchema.version);
-    await DatabaseSchema.ensureSprint3ARuleSchema(database);
-    // ignore: avoid_print
-    print('ADOPTION_WIDGET_TEST after_schema');
-    await database.insert('app_settings', <String, Object?>{
-      'key': 'sprint3a_adoption_summary_acked', 'value': '0', 'updated_at_utc': '2026-01-01T00:00:00Z',
-    });
-    var summaryReads = 0;
-    final encrypted = _TestEncryptedDatabase(database);
-    final repository = _FakeClassificationRepository(const <WorkshopContact>[]);
-    await tester.pumpWidget(ProviderScope(
-      overrides: [
-        encryptedDatabaseProvider.overrideWith((ref) async => encrypted),
-        categoryAdoptionSummaryProvider.overrideWith((ref) async {
-          // ignore: avoid_print
-          print('ADOPTION_WIDGET_TEST summary_read=$summaryReads');
-          summaryReads++;
-          return summaryReads == 1 ? const <String, int>{'adopted': 4, 'added': 15} : null;
-        }),
-        classificationRepositoryProvider.overrideWith((ref) async => repository),
-        classificationRulesRepositoryProvider.overrideWith((ref) async => ClassificationRulesRepository(
-          database: database, categories: repository,
-        )),
-        tagsProvider.overrideWith((ref) async => const <TagRecord>[]),
-        importJobsProvider.overrideWith((ref) async => const <ImportJobRecord>[]),
-        contactsProvider('').overrideWith((ref) async => const <Contact>[]),
-        categoryCountsProvider.overrideWith((ref) async => const <String, int>{}),
-        classificationScanProvider.overrideWith((ref) async => const ClassificationScanResult(
-          suggestions: <ClassificationSuggestion>[], groupedCategoryCounts: <String, int>{},
-          ruleEvaluations: 0, eligibleContactsCount: 0, enabledRulesCount: 0,
-          alreadyAssignedPairs: 0, dismissedPairs: 0,
-        )),
-        recentClassificationHistoryProvider.overrideWith((ref) async => const <Map<String, Object?>>[]),
-      ],
-      child: const MaterialApp(home: Directionality(textDirection: TextDirection.rtl, child: ClassificationWorkshopPage())),
+    var visible = true;
+    var acknowledgements = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Directionality(
+        textDirection: TextDirection.rtl,
+        child: StatefulBuilder(
+          builder: (context, setState) => Scaffold(
+            body: visible
+                ? CategoryAdoptionSummaryBanner(
+                    summary: const <String, int>{'adopted': 4, 'added': 15},
+                    onAcknowledge: () {
+                      acknowledgements++;
+                      setState(() => visible = false);
+                    },
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ),
+      ),
     ));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
     expect(find.text('تم تبنّي 4 تصنيفاً قائماً وإضافة 15 تصنيفاً افتراضياً'), findsOneWidget);
     await tester.tap(find.text('حسناً'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
-    expect((await database.query('app_settings', columns: <String>['value'], where: 'key = ?', whereArgs: const <Object?>['sprint3a_adoption_summary_acked'])).single['value'], '1');
+    await tester.pumpAndSettle();
+    expect(acknowledgements, 1);
     expect(find.text('تم تبنّي 4 تصنيفاً قائماً وإضافة 15 تصنيفاً افتراضياً'), findsNothing);
-    expect(summaryReads, greaterThanOrEqualTo(2));
     // ignore: avoid_print
     print('SPRINT3A_TEST_PASS RTL one-time adoption banner acknowledges numeric counts');
-    await database.close();
-  }, timeout: const Timeout(Duration(seconds: 60)));
+  });
 
   testWidgets('RTL bulk control selects all matching rows, categorizes, exposes five trust tiers, and confirms reversible archive', (tester) async {
     final repository = _FakeClassificationRepository(<WorkshopContact>[

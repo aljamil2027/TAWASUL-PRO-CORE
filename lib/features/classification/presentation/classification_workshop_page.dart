@@ -260,16 +260,18 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
     final tags = ref.watch(tagsProvider);
     final jobs = ref.watch(importJobsProvider);
     final counts = ref.watch(categoryCountsProvider);
+    final adoptionSummary = ref.watch(categoryAdoptionSummaryProvider).maybeWhen(
+      data: (summary) => summary,
+      orElse: () => null,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        ref.watch(categoryAdoptionSummaryProvider).maybeWhen(
-          data: (summary) => summary == null ? const SizedBox.shrink() : MaterialBanner(
-            content: Text('تم تبنّي ${summary['adopted']} تصنيفاً قائماً وإضافة ${summary['added']} تصنيفاً افتراضياً'),
-            actions: <Widget>[TextButton(onPressed: _acknowledgeAdoption, child: const Text('حسناً'))],
+        if (adoptionSummary != null)
+          CategoryAdoptionSummaryBanner(
+            summary: adoptionSummary,
+            onAcknowledge: _acknowledgeAdoption,
           ),
-          orElse: () => const SizedBox.shrink(),
-        ),
         Expanded(
           flex: 3,
           child: SingleChildScrollView(
@@ -704,4 +706,25 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
         WorkshopScope.category => 'حسب التصنيف',
         WorkshopScope.trustTier => 'حسب الثقة',
       };
+}
+
+class CategoryAdoptionSummaryBanner extends StatelessWidget {
+  const CategoryAdoptionSummaryBanner({
+    required this.summary,
+    required this.onAcknowledge,
+    super.key,
+  });
+
+  final Map<String, int> summary;
+  final VoidCallback onAcknowledge;
+
+  @override
+  Widget build(BuildContext context) => MaterialBanner(
+        content: Text(
+          'تم تبنّي ${summary['adopted']} تصنيفاً قائماً وإضافة ${summary['added']} تصنيفاً افتراضياً',
+        ),
+        actions: <Widget>[
+          TextButton(onPressed: onAcknowledge, child: const Text('حسناً')),
+        ],
+      );
 }
