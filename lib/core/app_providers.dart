@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../features/classification/data/classification_repository.dart';
 import '../features/classification/data/classification_rules_repository.dart';
 import '../features/classification/domain/classification_models.dart';
+import '../features/classification/domain/classification_rule_engine.dart';
 import '../features/contacts/data/contacts_repository.dart';
 import '../features/contacts/data/duplicate_intelligence_repository.dart';
 import '../features/contacts/domain/contact.dart';
@@ -109,6 +110,11 @@ final classificationRulesRepositoryProvider = FutureProvider<ClassificationRules
   final database = await ref.watch(encryptedDatabaseProvider.future);
   final categories = await ref.watch(classificationRepositoryProvider.future);
   return ClassificationRulesRepository(database: database.database, categories: categories);
+});
+
+final classificationRulesListProvider = FutureProvider.autoDispose<List<ClassificationRuleDto>>((ref) async {
+  final repository = await ref.watch(classificationRulesRepositoryProvider.future);
+  return repository.listRules();
 });
 
 final classificationScanProvider = FutureProvider.autoDispose((ref) async {

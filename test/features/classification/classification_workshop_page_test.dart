@@ -233,6 +233,7 @@ void main() {
         contactsProvider('').overrideWith((ref) async => const <Contact>[]),
         categoryAdoptionSummaryProvider.overrideWith((ref) async => null),
         categoryCountsProvider.overrideWith((ref) async => const <String, int>{}),
+        classificationRulesListProvider.overrideWith((ref) async => const <ClassificationRuleDto>[]),
         classificationScanProvider.overrideWith((ref) async => const ClassificationScanResult(
           suggestions: <ClassificationSuggestion>[], groupedCategoryCounts: <String, int>{},
           ruleEvaluations: 0, eligibleContactsCount: 0, enabledRulesCount: 0,
@@ -269,7 +270,7 @@ void main() {
 
     final trustPicker = find.byType(DropdownButtonFormField<TrustLevel>);
     await tester.ensureVisible(trustPicker);
-    await tester.tap(trustPicker);
+    await tester.tap(find.text('غير متأكد منه'));
     await tester.pumpAndSettle();
     for (final tier in <String>['ثقة جداً', 'ثقة', 'غير متأكد منه', 'غير ثقة', 'غير ثقة مطلقاً']) {
       expect(find.text(tier), findsWidgets);
@@ -325,6 +326,7 @@ void main() {
       overrides: [
         classificationRepositoryProvider.overrideWith((ref) async => categories),
         classificationRulesRepositoryProvider.overrideWith((ref) async => rules),
+        classificationRulesListProvider.overrideWith((ref) async => const <ClassificationRuleDto>[]),
         classificationScanProvider.overrideWith((ref) async => result),
         tagsProvider.overrideWith((ref) async => const <TagRecord>[]),
         importJobsProvider.overrideWith((ref) async => const <ImportJobRecord>[]),

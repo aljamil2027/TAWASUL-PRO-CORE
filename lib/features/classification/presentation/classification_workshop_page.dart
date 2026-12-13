@@ -465,7 +465,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
   }
 
   Widget _buildRulesTab() {
-    final rules = ref.watch(classificationRulesRepositoryProvider);
+    final rules = ref.watch(classificationRulesListProvider);
     final scan = ref.watch(classificationScanProvider);
     return ListView(padding: const EdgeInsets.all(12), children: <Widget>[
       Row(children: <Widget>[
@@ -474,17 +474,14 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
         IconButton(tooltip: 'إعادة فحص', onPressed: () => ref.invalidate(classificationScanProvider), icon: const Icon(Icons.refresh)),
       ]),
       rules.when(
-        data: (repository) => FutureBuilder<List<ClassificationRuleDto>>(
-          future: repository.listRules(),
-          builder: (context, snapshot) => Column(children: (snapshot.data ?? const <ClassificationRuleDto>[]).map((rule) => Card(
-            child: ListTile(
-              title: Text(rule.name),
-              subtitle: Text('${rule.matchField} · ${rule.matchOperator} · ${rule.matchPattern}'),
-              leading: Switch(value: rule.isEnabled, onChanged: (value) => _setRuleEnabled(repository, rule.id, value)),
-              trailing: IconButton(onPressed: () async { await repository.deleteRule(rule.id); if (mounted) setState(() {}); }, icon: const Icon(Icons.delete_outline)),
-            ),
-          )).toList(growable: false)),
-        ),
+        data: (items) => Column(children: items.map((rule) => Card(
+          child: ListTile(
+            title: Text(rule.name),
+            subtitle: Text('${rule.matchField} · ${rule.matchOperator} · ${rule.matchPattern}'),
+            leading: Switch(value: rule.isEnabled, onChanged: (value) => _setRuleEnabled(rule.id, value)),
+            trailing: IconButton(onPressed: () => _deleteRule(rule.id), icon: const Icon(Icons.delete_outline)),
+          ),
+        )).toList(growable: false)),
         loading: () => const LinearProgressIndicator(),
         error: (error, _) => Text(error.toString()),
       ),
@@ -634,6 +631,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
           await repo.createRule(name: nameController.text, targetCategoryId: categoryId, matchField: field, matchOperator: matchOperator, matchPattern: patternController.text, appliesTo: appliesTo);
           if (context.mounted) Navigator.pop(context);
           ref.invalidate(classificationRulesRepositoryProvider);
+          ref.invalidate(classificationRulesListProvider);
           ref.invalidate(classificationScanProvider);
         }, child: const Text('حفظ القاعدة')),
       ],
@@ -642,9 +640,17 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
     patternController.dispose();
   }
 
-  Future<void> _setRuleEnabled(ClassificationRulesRepository repository, String id, bool value) async {
+  Future<void> _setRuleEnabled(String id, bool value) async {
+    final repository = await ref.read(classificationRulesRepositoryProvider.future);
     await repository.setEnabled(id, value);
-    ref.invalidate(classificationRulesRepositoryProvider);
+    ref.invalidate(classificationRulesListProvider);
+    ref.invalidate(classificationScanProvider);
+  }
+
+  Future<void> _deleteRule(String id) async {
+    final repository = await ref.read(classificationRulesRepositoryProvider.future);
+    await repository.deleteRule(id);
+    ref.invalidate(classificationRulesListProvider);
     ref.invalidate(classificationScanProvider);
   }
 
