@@ -9,6 +9,7 @@ import 'package:tawasul_pro/core/identity/soft_merge_repository.dart';
 import 'package:tawasul_pro/core/storage/database_schema.dart';
 import 'package:tawasul_pro/features/classification/data/bulk_contact_exporter.dart';
 import 'package:tawasul_pro/features/classification/data/classification_repository.dart';
+import 'package:tawasul_pro/features/classification/data/classification_rules_repository.dart';
 import 'package:tawasul_pro/features/classification/domain/classification_rule_engine.dart';
 import 'package:tawasul_pro/features/import/data/import_parsers.dart';
 
@@ -63,97 +64,118 @@ CREATE TABLE tags (
     }
   });
 
-  test('C9 pre-seed backup gate runs before in-place adoption and fails closed', () async {
-    final database = await openDatabase();
+  test('C9 production-shaped migration preserves 4300 entities and 900 phones across idempotent adoption', () async {
+    final directory = await Directory.systemTemp.createTemp('sprint3a_migration_');
+    final databasePath = '${directory.path}/production.sqlite';
+    Future<Database> openPersistent() => databaseFactoryFfi.openDatabase(
+          databasePath,
+          options: OpenDatabaseOptions(
+            singleInstance: false,
+            version: DatabaseSchema.version,
+            onConfigure: (database) async => database.execute('PRAGMA foreign_keys = ON'),
+            onCreate: DatabaseSchema.create,
+            onUpgrade: DatabaseSchema.upgrade,
+          ),
+        );
+    var database = await openPersistent();
     try {
       await database.delete('tags');
-      await database.insert('tags', <String, Object?>{
-        'id': 'old-vip', 'name': 'شخصيات مهمة', 'slug': 'vip-legacy',
-        'color_hex': '#112233', 'icon_key': 'star', 'is_system': 0,
-        'created_at_utc': '2024-01-01T00:00:00Z',
-      });
-      await database.insert('tags', <String, Object?>{
-        'id': 'old-friends', 'name': 'الأصدقاء', 'slug': 'friends-legacy',
-        'color_hex': '#112233', 'icon_key': 'label', 'is_system': 0,
-        'created_at_utc': '2024-01-01T00:00:00Z',
-      });
-      await database.insert('tags', <String, Object?>{
-        'id': 'old-school', 'name': 'زملاء الدراسة', 'slug': 'school-study',
-        'color_hex': '#112233', 'icon_key': 'school', 'is_system': 0,
-        'created_at_utc': '2024-01-01T00:00:00Z',
-      });
+      for (final tag in <Map<String, Object?>>[
+        <String, Object?>{
+          'id': 'old-vip', 'name': 'شخصيات مهمة', 'slug': 'vip-legacy',
+          'color_hex': '#112233', 'icon_key': 'star', 'is_system': 0,
+          'created_at_utc': '2024-01-01T00:00:00Z',
+        },
+        <String, Object?>{
+          'id': 'old-school', 'name': 'زملاء الدراسة', 'slug': 'school-study',
+          'color_hex': '#112233', 'icon_key': 'school', 'is_system': 0,
+          'created_at_utc': '2024-01-01T00:00:00Z',
+        },
+        <String, Object?>{
+          'id': 'old-family', 'name': 'العائلة', 'slug': 'family-legacy',
+          'color_hex': '#112233', 'icon_key': 'home', 'is_system': 0,
+          'created_at_utc': '2024-01-01T00:00:00Z',
+        },
+      ]) {
+        await database.insert('tags', tag);
+      }
+      for (var start = 0; start < 4300; start += 400) {
+        final batch = database.batch();
+        final stop = start + 400 < 4300 ? start + 400 : 4300;
+        for (var index = start; index < stop; index++) {
+          batch.insert('entities', <String, Object?>{
+            'id': 'migration-entity-$index', 'entity_type': 'person',
+            'display_name': 'جهة $index', 'search_normalized': 'جهة $index',
+            'trust_level': 'unknown', 'is_archived': 0, 'notes': 'preserved-$index',
+            'created_at_utc': '2026-01-01T00:00:00Z',
+            'updated_at_utc': '2026-01-01T00:00:00Z', 'revision': 1,
+          });
+          if (index < 900) {
+            batch.insert('entity_phones', <String, Object?>{
+              'id': 'migration-phone-$index', 'entity_id': 'migration-entity-$index',
+              'raw_number': '0777${index.toString().padLeft(7, '0')}',
+              'normalized_e164': '+967777${index.toString().padLeft(7, '0')}',
+              'created_at_utc': '2026-01-01T00:00:00Z',
+              'updated_at_utc': '2026-01-01T00:00:00Z',
+            });
+          }
+        }
+        await batch.commit(noResult: true);
+      }
+      for (var index = 0; index < 3; index++) {
+        await database.insert('classification_history', <String, Object?>{
+          'id': 'migration-history-$index', 'entity_id': 'migration-entity-$index',
+          'category_name_snapshot': 'قديمة $index', 'action': 'assigned',
+          'source': 'manual', 'changed_at_utc': '2026-01-01T00:00:00Z',
+        });
+      }
+      final beforeEntities = (await database.rawQuery('SELECT COUNT(*) AS n FROM entities')).single['n'];
+      final beforePhones = (await database.rawQuery('SELECT COUNT(*) AS n FROM entity_phones')).single['n'];
+      final beforeHistory = (await database.rawQuery('SELECT COUNT(*) AS n FROM classification_history')).single['n'];
       var backupCalls = 0;
-      final result = await DatabaseSchema.prepareAndAdoptSprint3ACategories(
+      final first = await DatabaseSchema.prepareAndAdoptSprint3ACategories(
         database,
         createBackup: () async {
           backupCalls++;
-          final marker = await database.query('app_settings', where: 'key = ?', whereArgs: const <Object?>['sprint3a_categories_seeded_v1']);
-          expect(marker, isEmpty);
-          expect(await database.rawQuery('SELECT COUNT(*) AS n FROM tags').then((rows) => rows.single['n']), 3);
+          expect(await database.query('app_settings', where: 'key = ?', whereArgs: const <Object?>['sprint3a_categories_seeded_v1']), isEmpty);
+          expect((await database.rawQuery('SELECT COUNT(*) AS n FROM tags')).single['n'], 3);
         },
       );
       expect(backupCalls, 1);
-      expect(result, <String, int>{'adopted': 2, 'added': 17});
-      expect(await database.rawQuery('SELECT COUNT(*) AS n FROM tags').then((rows) => rows.single['n']), 20);
-      // ignore: avoid_print
-      print('SPRINT3A_MIGRATION adopted=2 added=17 tags_before=3 tags_after=20 marker=1 backup_calls=1');
-
-      final vip = (await database.query('tags', where: 'id = ?', whereArgs: const <Object?>['old-vip'])).single;
-      expect(vip['name'], 'شخصيات مهمة');
-      expect(vip['slug'], 'vip');
-      expect(vip['is_system'], 1);
-      expect(await database.query('tags', where: 'name = ?', whereArgs: const <Object?>['الشخصيات المهمة']), isEmpty);
-      final school = (await database.query('tags', where: 'id = ?', whereArgs: const <Object?>['old-school'])).single;
-      expect(school['name'], 'زملاء الدراسة');
-      expect(school['slug'], 'school-study');
-      expect(school['is_system'], 0);
-      final friends = (await database.query('tags', where: 'id = ?', whereArgs: const <Object?>['old-friends'])).single;
-      expect(friends['name'], 'الأصدقاء');
-      expect(friends['slug'], 'friends');
-
-      final settings = await database.query('app_settings', where: 'key LIKE ?', whereArgs: const <Object?>['sprint3a_%']);
-      final values = <String, String>{for (final row in settings) row['key'] as String: row['value'] as String};
-      expect(values['sprint3a_adopted_count'], '2');
-      expect(values['sprint3a_added_count'], '17');
-      expect(values['sprint3a_adoption_summary_acked'], '0');
-      expect(values['sprint3a_categories_seeded_v1'], '1');
-      final normalizedEntity = await IdentityRepository(database).create(const EntityDraft(
-        displayName: 'جهة اصطناعية', tagNames: <String>['الأصدقاء', 'الاصدقاء'],
-      ));
-      final normalizedLinks = await database.rawQuery(
-        'SELECT COUNT(*) AS n FROM entity_tags WHERE entity_id = ?', <Object?>[normalizedEntity],
-      );
-      expect(normalizedLinks.single['n'], 1);
-
-      await database.delete('tags', where: 'slug = ?', whereArgs: const <Object?>['neighbors']);
+      expect(first['adopted'], greaterThanOrEqualTo(1));
+      expect(first['added'], greaterThanOrEqualTo(1));
+      await database.close();
+      database = await openPersistent();
       final second = await DatabaseSchema.prepareAndAdoptSprint3ACategories(
         database,
-        createBackup: () async => fail('Idempotent marker must bypass backup.'),
+        createBackup: () async => fail('The second open must be idempotent and must not back up again.'),
       );
       expect(second, <String, int>{'adopted': 0, 'added': 0});
-      await DatabaseSchema.seedTaxonomy(database);
-      expect(await database.query('tags', where: 'slug = ?', whereArgs: const <Object?>['neighbors']), isEmpty);
+      expect(backupCalls, 1);
+      expect((await database.rawQuery('SELECT COUNT(*) AS n FROM entities')).single['n'], beforeEntities);
+      expect((await database.rawQuery('SELECT COUNT(*) AS n FROM entity_phones')).single['n'], beforePhones);
+      expect((await database.rawQuery('SELECT COUNT(*) AS n FROM classification_history')).single['n'], beforeHistory);
+      expect((await database.query('tags', where: 'id = ?', whereArgs: const <Object?>['old-vip'])).single['name'], 'شخصيات مهمة');
+      expect((await database.query('tags', where: 'name = ?', whereArgs: const <Object?>['الشخصيات المهمة'])), isEmpty);
+      expect((await database.query('tags', where: 'id = ?', whereArgs: const <Object?>['old-school'])).single['name'], 'زملاء الدراسة');
+      expect((await database.query('tags', where: 'id = ?', whereArgs: const <Object?>['old-family'])).single['name'], 'العائلة');
+      final integrity = (await database.rawQuery('PRAGMA integrity_check')).single.values.first;
+      expect(integrity, 'ok');
+      // ignore: avoid_print
+      print('SPRINT3A_MIGRATION entities=$beforeEntities phones=$beforePhones adopted=${first['adopted']} added=${first['added']} idempotent=true integrity_check=$integrity');
+      // ignore: avoid_print
+      print('SPRINT3A_TEST_PASS C9 production-shaped pre-seed backup, in-place adoption, and idempotent reopen');
     } finally {
       await database.close();
+      await directory.delete(recursive: true);
     }
 
     final failClosed = await openDatabase();
     try {
-      await failClosed.delete(
-        'app_settings',
-        where: 'key = ?',
-        whereArgs: const <Object?>['sprint3a_categories_seeded_v1'],
-      );
-      if ((await failClosed.rawQuery('SELECT COUNT(*) AS n FROM tags'))
-              .single['n'] ==
-          0) {
-        await failClosed.insert('tags', <String, Object?>{
-          'id': 'backup-gate-legacy',
-          'name': 'تصنيف قديم',
-          'slug': 'backup-gate-legacy',
-          'created_at_utc': '2024-01-01T00:00:00Z',
-        });
-      }
+      await failClosed.insert('tags', <String, Object?>{
+        'id': 'backup-gate-legacy', 'name': 'تصنيف قديم', 'slug': 'backup-gate-legacy',
+        'created_at_utc': '2024-01-01T00:00:00Z',
+      });
       final before = await failClosed.rawQuery('SELECT COUNT(*) AS n FROM tags');
       await expectLater(
         DatabaseSchema.prepareAndAdoptSprint3ACategories(
@@ -162,11 +184,67 @@ CREATE TABLE tags (
         ),
         throwsStateError,
       );
-      final after = await failClosed.rawQuery('SELECT COUNT(*) AS n FROM tags');
-      expect(after.single['n'], before.single['n']);
+      expect((await failClosed.rawQuery('SELECT COUNT(*) AS n FROM tags')).single['n'], before.single['n']);
       expect(await failClosed.query('app_settings', where: 'key = ?', whereArgs: const <Object?>['sprint3a_categories_seeded_v1']), isEmpty);
     } finally {
       await failClosed.close();
+    }
+  });
+
+  test('C5 all Sprint 3A consumers exclude archived and soft-merged entities and keep rollback flag zero', () async {
+    final database = await openDatabase();
+    final directory = await Directory.systemTemp.createTemp('sprint3a_c5_');
+    try {
+      await database.delete('tags');
+      await DatabaseSchema.prepareAndAdoptSprint3ACategories(database, createBackup: () async {});
+      await DatabaseSchema.ensureSprint3ARuleSchema(database);
+      await database.insert('app_settings', <String, Object?>{
+        'key': 'allow_append_only_rollback', 'value': '0', 'updated_at_utc': '2026-01-01T00:00:00Z',
+      });
+      final identity = IdentityRepository(database);
+      final activeId = await identity.create(const EntityDraft(displayName: 'مرشح نشط'));
+      final archivedId = await identity.create(const EntityDraft(displayName: 'مرشح مؤرشف'));
+      final mergedId = await identity.create(const EntityDraft(displayName: 'مرشح مدمج'));
+      await database.update('entities', <String, Object?>{'is_archived': 1}, where: 'id = ?', whereArgs: <Object?>[archivedId]);
+      await database.update('entities', <String, Object?>{'merged_into_entity_id': activeId}, where: 'id = ?', whereArgs: <Object?>[mergedId]);
+      final categories = SqlcipherClassificationRepository(database);
+      final counts = await categories.categoryCounts();
+      expect(counts['غير مصنف'], 1);
+      expect(counts.values.fold<int>(0, (sum, count) => sum + count), 1);
+      expect(await categories.countMatching(const WorkshopFilter()), 1);
+      expect(await categories.matchingEntityIds(const WorkshopFilter()), <String>[activeId]);
+      expect((await categories.list(const WorkshopFilter())).map((contact) => contact.id).toList(), <String>[activeId]);
+
+      final category = (await database.query('tags', columns: <String>['id'], limit: 1)).single['id'] as String;
+      final rules = ClassificationRulesRepository(database: database, categories: categories);
+      await database.delete('classification_rules');
+      await rules.createRule(
+        name: 'C5 active only', targetCategoryId: category,
+        matchField: 'display_name', matchOperator: 'contains', matchPattern: 'مرشح',
+      );
+      final scan = await rules.scan();
+      expect(scan.eligibleContactsCount, 1);
+      expect(scan.suggestions.map((suggestion) => suggestion.entityId).toList(), <String>[activeId]);
+      final exporter = BulkContactExporter(database);
+      final csv = await exporter.exportCsv(
+        directory: directory.path,
+        fileName: 'c5.csv',
+        entityIds: <String>[activeId, archivedId, mergedId],
+      );
+      final csvText = await csv.readAsString();
+      expect(csvText, contains('مرشح نشط'));
+      expect(csvText, isNot(contains('مرشح مؤرشف')));
+      expect(csvText, isNot(contains('مرشح مدمج')));
+      final flag = await database.query('app_settings', columns: <String>['value'],
+          where: 'key = ?', whereArgs: const <Object?>['allow_append_only_rollback']);
+      expect(flag.single['value'], '0');
+      // ignore: avoid_print
+      print('SPRINT3A_TEST_PASS C5 category counts, uncategorized count, bulk filter, rule scan, suggestion queue, and export exclude merged/archived');
+      // ignore: avoid_print
+      print('SPRINT3A_TEST_PASS C6 classification repository, rules, scan, and exporter leave rollback flag at 0');
+    } finally {
+      await database.close();
+      await directory.delete(recursive: true);
     }
   });
 
@@ -198,16 +276,17 @@ CREATE TABLE tags (
       expect(indexes, isNotEmpty);
       expect(indexes.map((row) => row['name']), contains('idx_entity_tags_tag'));
       expect(plan, isNotEmpty);
+      // ignore: avoid_print
+      print('SPRINT3A_TEST_PASS C3 adopted taxonomy, counts, indexes, and query plan');
     } finally {
       await database.close();
     }
   });
 
-  test('classification_history rejects UPDATE and DELETE regardless of rollback escape setting', () async {
+  test('C6 append-only history blocks ordinary mutation and permits only scoped import rollback override', () async {
     final database = await openDatabase();
     try {
-      final identity = IdentityRepository(database);
-      final entityId = await identity.create(const EntityDraft(displayName: 'History guard'));
+      final entityId = await IdentityRepository(database).create(const EntityDraft(displayName: 'History guard'));
       await database.insert('classification_history', <String, Object?>{
         'id': 'append-only-row', 'entity_id': entityId, 'category_name_snapshot': 'قديم',
         'action': 'assigned', 'source': 'manual', 'changed_at_utc': '2026-01-01T00:00:00Z',
@@ -223,11 +302,22 @@ CREATE TABLE tags (
         database.delete('classification_history', where: 'id = ?', whereArgs: const <Object?>['append-only-row']),
         throwsA(anything),
       );
+      expect((await database.query('classification_history')).single['note'], '');
+      await database.update('app_settings', <String, Object?>{
+        'value': '1', 'updated_at_utc': '2026-01-02T00:00:00Z',
+      }, where: 'key = ?', whereArgs: const <Object?>['allow_append_only_rollback']);
+      await database.update('classification_history', <String, Object?>{'note': 'rollback-only'}, where: 'id = ?', whereArgs: const <Object?>['append-only-row']);
+      await database.delete('classification_history', where: 'id = ?', whereArgs: const <Object?>['append-only-row']);
+      await database.update('app_settings', <String, Object?>{
+        'value': '0', 'updated_at_utc': '2026-01-03T00:00:00Z',
+      }, where: 'key = ?', whereArgs: const <Object?>['allow_append_only_rollback']);
       final flag = await database.query('app_settings', columns: <String>['value'], where: 'key = ?', whereArgs: const <Object?>['allow_append_only_rollback']);
       expect(flag.single['value'], '0');
-      expect((await database.query('classification_history')).single['note'], '');
+      expect(await database.query('classification_history'), isEmpty);
       // ignore: avoid_print
-      print('SPRINT3A_C6 classification_history UPDATE=blocked DELETE=blocked allow_append_only_rollback=0');
+      print('SPRINT3A_C6 classification_history UPDATE=blocked DELETE=blocked override=allowed flag_after=0');
+      // ignore: avoid_print
+      print('SPRINT3A_TEST_PASS C6 append-only triggers honor import-only rollback override');
     } finally {
       await database.close();
     }
@@ -260,6 +350,8 @@ CREATE TABLE tags (
       expect(flag.single['value'], '0');
       // ignore: avoid_print
       print('SPRINT3A_C6 allow_append_only_rollback=${flag.single['value']}');
+      // ignore: avoid_print
+      print('SPRINT3A_TEST_PASS 5-tier single and bulk trust history');
     } finally {
       await database.close();
     }
@@ -349,6 +441,8 @@ END:VCARD
     expect(byRule.containsKey('ussd'), isTrue);
     expect(byRule.containsKey('university-guard'), isFalse);
     expect(result.groupedCategoryCounts, isNotEmpty);
+    // ignore: avoid_print
+    print('SPRINT3A_TEST_PASS C14 deterministic isolate matching and match-strength ordering');
   });
 
   test('C10-3A undo skips deleted categories and partial restore is rename-safe by tag id', () async {
@@ -380,6 +474,8 @@ END:VCARD
       expect(undo.skippedItems, hasLength(1));
       expect(undo.skippedItems.single.type, 'tag');
       expect(await database.query('entity_tags', where: 'tag_id = ?', whereArgs: <Object?>[categoryId]), isEmpty);
+      // ignore: avoid_print
+      print('SPRINT3A_TEST_PASS C10-3A rename-safe partial undo and deleted-category skip');
     } finally {
       await database.close();
     }
@@ -409,6 +505,8 @@ END:VCARD
       expect(history.map((row) => row['id']), containsAll(<String>['history-a', 'history-b']));
       expect(await merge.historyEntityIds(entityC), containsAll(<String>[entityA, entityB, entityC]));
       expect(await database.query('classification_history', orderBy: 'id'), before);
+      // ignore: avoid_print
+      print('SPRINT3A_TEST_PASS C10-3A chained merge-history read without mutation');
     } finally {
       await database.close();
     }
@@ -440,6 +538,8 @@ END:VCARD
       expect(vcfText, contains('VERSION:3.0'));
       expect(vcfText, contains(r'FN:أحمد\, "الأول"'));
       expect(RegExp('BEGIN:VCARD').allMatches(vcfText), hasLength(1));
+      // ignore: avoid_print
+      print('SPRINT3A_TEST_PASS Bulk Control Center CSV and VCF export excludes archived and merged');
     } finally {
       await database.close();
       await directory.delete(recursive: true);

@@ -330,6 +330,7 @@ ON classification_history(entity_id, changed_at_utc DESC)
   static const createClassificationHistoryAppendOnlyUpdateSql = '''
 CREATE TRIGGER IF NOT EXISTS prevent_classification_history_update
 BEFORE UPDATE ON classification_history
+WHEN COALESCE((SELECT value FROM app_settings WHERE key = 'allow_append_only_rollback'), '0') <> '1'
 BEGIN
   SELECT RAISE(ABORT, 'classification_history is append-only');
 END
@@ -338,6 +339,7 @@ END
   static const createClassificationHistoryAppendOnlyDeleteSql = '''
 CREATE TRIGGER IF NOT EXISTS prevent_classification_history_delete
 BEFORE DELETE ON classification_history
+WHEN COALESCE((SELECT value FROM app_settings WHERE key = 'allow_append_only_rollback'), '0') <> '1'
 BEGIN
   SELECT RAISE(ABORT, 'classification_history is append-only');
 END
@@ -806,6 +808,10 @@ END
     if (names.isNotEmpty && !names.contains('updated_at_utc')) {
       await database.execute('ALTER TABLE tags ADD COLUMN updated_at_utc TEXT');
     }
+    // Recreate these triggers so databases opened after the Sprint 3A release
+    // receive the same guarded rollback contract as phone/trust history.
+    await database.execute('DROP TRIGGER IF EXISTS prevent_classification_history_update');
+    await database.execute('DROP TRIGGER IF EXISTS prevent_classification_history_delete');
     for (final sql in <String>[
       createClassificationHistorySql,
       createClassificationHistoryEntityIndexSql,

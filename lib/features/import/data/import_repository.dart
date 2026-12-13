@@ -572,34 +572,38 @@ class ImportRepository {
       final end = (start + chunkSize) > pendingItems.length ? pendingItems.length : start + chunkSize;
       final chunk = pendingItems.sublist(start, end);
       await database.transaction<void>((transaction) async {
-        final entityIds = chunk.map((item) => item['entity_id'] as String).toList(growable: false);
-        final itemIds = chunk.map((item) => item['id'] as String).toList(growable: false);
-        final itemPlaceholders = List<String>.filled(itemIds.length, '?').join(', ');
-        final batch = transaction.batch();
-        _queueArchiveImportedEntities(batch, entityIds);
-        _queueRollbackSearchSync(
-          batch,
-          entityIds,
-          hasFts5: hasFts5,
-          hasSearchIndex: hasSearchIndex,
-        );
-        batch.update(
-          'import_job_items',
-          <String, Object?>{
-            'rollback_state': 'processed',
-            'rollback_processed_at_utc': _nowUtc(),
-          },
-          where: 'id IN ($itemPlaceholders) AND rollback_state <> ?',
-          whereArgs: <Object?>[...itemIds, 'processed'],
-        );
-        await batch.commit(noResult: true);
+        await _setRollbackOverride(transaction, true);
+        try {
+          final entityIds = chunk.map((item) => item['entity_id'] as String).toList(growable: false);
+          final itemIds = chunk.map((item) => item['id'] as String).toList(growable: false);
+          final itemPlaceholders = List<String>.filled(itemIds.length, '?').join(', ');
+          final batch = transaction.batch();
+          _queueRollbackEntityDeletes(
+            batch,
+            entityIds,
+            hasFts5: hasFts5,
+            hasSearchIndex: hasSearchIndex,
+          );
+          batch.update(
+            'import_job_items',
+            <String, Object?>{
+              'rollback_state': 'processed',
+              'rollback_processed_at_utc': _nowUtc(),
+            },
+            where: 'id IN ($itemPlaceholders) AND rollback_state <> ?',
+            whereArgs: <Object?>[...itemIds, 'processed'],
+          );
+          await batch.commit(noResult: true);
+        } finally {
+          await _setRollbackOverride(transaction, false);
+        }
       });
       processed += chunk.length;
       onProgress?.call(
         ImportProgress(
           processed: processed,
           total: allItems.length,
-          phase: 'أرشفة السجلات الجديدة $processed من ${allItems.length}',
+          phase: 'حذف السجلات الجديدة $processed من ${allItems.length}',
         ),
       );
     }
@@ -640,42 +644,52 @@ class ImportRepository {
       final end = (start + chunkSize) > pendingItems.length ? pendingItems.length : start + chunkSize;
       final chunk = pendingItems.sublist(start, end);
       await database.transaction<void>((transaction) async {
-        final batch = transaction.batch();
-        final insertedIds = <String>[];
-        final restoredIds = <String>[];
-        for (final item in chunk) {
-          final action = ImportActionWire.fromWire(item['action'] as String?);
-          final entityId = item['entity_id'] as String?;
-          if (action == ImportAction.inserted && entityId != null) {
-            insertedIds.add(entityId);
-          } else if (action == ImportAction.merged && entityId != null && !restoredEntities.contains(entityId)) {
-            final snapshot = firstSnapshotByEntity[entityId];
-            if (snapshot != null) {
-              _queueRestoreEntitySnapshot(batch, snapshot);
-              restoredEntities.add(entityId);
-              restoredIds.add(entityId);
+        await _setRollbackOverride(transaction, true);
+        try {
+          final batch = transaction.batch();
+          final insertedIds = <String>[];
+          final restoredIds = <String>[];
+          for (final item in chunk) {
+            final action = ImportActionWire.fromWire(item['action'] as String?);
+            final entityId = item['entity_id'] as String?;
+            if (action == ImportAction.inserted && entityId != null) {
+              insertedIds.add(entityId);
+            } else if (action == ImportAction.merged && entityId != null && !restoredEntities.contains(entityId)) {
+              final snapshot = firstSnapshotByEntity[entityId];
+              if (snapshot != null) {
+                _queueRestoreEntitySnapshot(batch, snapshot);
+                restoredEntities.add(entityId);
+                restoredIds.add(entityId);
+              }
             }
           }
+          _queueRollbackEntityDeletes(
+            batch,
+            insertedIds,
+            hasFts5: hasFts5,
+            hasSearchIndex: hasSearchIndex,
+          );
+          _queueRollbackSearchSync(
+            batch,
+            restoredIds,
+            hasFts5: hasFts5,
+            hasSearchIndex: hasSearchIndex,
+          );
+          final itemIds = chunk.map((item) => item['id'] as String).toList(growable: false);
+          final itemPlaceholders = List<String>.filled(itemIds.length, '?').join(', ');
+          batch.update(
+            'import_job_items',
+            <String, Object?>{
+              'rollback_state': 'processed',
+              'rollback_processed_at_utc': _nowUtc(),
+            },
+            where: 'id IN ($itemPlaceholders) AND rollback_state <> ?',
+            whereArgs: <Object?>[...itemIds, 'processed'],
+          );
+          await batch.commit(noResult: true);
+        } finally {
+          await _setRollbackOverride(transaction, false);
         }
-        _queueArchiveImportedEntities(batch, insertedIds);
-        _queueRollbackSearchSync(
-          batch,
-          <String>[...insertedIds, ...restoredIds],
-          hasFts5: hasFts5,
-          hasSearchIndex: hasSearchIndex,
-        );
-        final itemIds = chunk.map((item) => item['id'] as String).toList(growable: false);
-        final itemPlaceholders = List<String>.filled(itemIds.length, '?').join(', ');
-        batch.update(
-          'import_job_items',
-          <String, Object?>{
-            'rollback_state': 'processed',
-            'rollback_processed_at_utc': _nowUtc(),
-          },
-          where: 'id IN ($itemPlaceholders) AND rollback_state <> ?',
-          whereArgs: <Object?>[...itemIds, 'processed'],
-        );
-        await batch.commit(noResult: true);
       });
       processed += chunk.length;
       onProgress?.call(
@@ -691,15 +705,36 @@ class ImportRepository {
     });
   }
 
-  void _queueArchiveImportedEntities(Batch batch, List<String> entityIds) {
-    final ids = entityIds.toSet().toList(growable: false);
-    for (final chunk in ImportSqlLimits.chunkValues(ids)) {
-      final placeholders = List<String>.filled(chunk.length, '?').join(', ');
-      batch.rawUpdate(
-        'UPDATE entities SET is_archived = 1, revision = revision + 1, updated_at_utc = ? '
-        'WHERE id IN ($placeholders) AND is_archived = 0 AND merged_into_entity_id IS NULL',
-        <Object?>[_nowUtc(), ...chunk],
-      );
+  void _queueRollbackEntityDeletes(
+    Batch batch,
+    List<String> entityIds, {
+    required bool hasFts5,
+    required bool hasSearchIndex,
+  }) {
+    if (entityIds.isEmpty) {
+      return;
+    }
+    // Delete children explicitly with set-based statements before deleting
+    // entities. This keeps rollback fast and avoids asking SQLCipher to run a
+    // cascade trigger for every parent row in a 500-row chunk.
+    for (final idsChunk in ImportSqlLimits.chunkValues(entityIds)) {
+      final placeholders = List<String>.filled(idsChunk.length, '?').join(', ');
+      if (hasFts5) {
+        batch.delete('entities_fts', where: 'entity_id IN ($placeholders)', whereArgs: idsChunk);
+      } else if (hasSearchIndex) {
+        batch.delete('entities_search_index', where: 'entity_id IN ($placeholders)', whereArgs: idsChunk);
+      }
+      for (final table in <String>[
+        'timeline_events',
+        'phone_ownership_history',
+        'entity_life_domains',
+        'entity_tags',
+        'entity_phones',
+        'person_profiles',
+      ]) {
+        batch.delete(table, where: 'entity_id IN ($placeholders)', whereArgs: idsChunk);
+      }
+      batch.delete('entities', where: 'id IN ($placeholders)', whereArgs: idsChunk);
     }
   }
 
@@ -1512,6 +1547,18 @@ WHERE ji.job_id = ? AND ji.action IN (?, ?)
     }
     snapshot['tables'] = tables;
     return tables;
+  }
+
+  Future<void> _setRollbackOverride(dynamic executor, bool enabled) async {
+    await executor.insert(
+      'app_settings',
+      <String, Object?>{
+        'key': 'allow_append_only_rollback',
+        'value': enabled ? '1' : '0',
+        'updated_at_utc': _nowUtc(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 
   Future<void> _removeOrphanedSearchRows(dynamic executor) async {

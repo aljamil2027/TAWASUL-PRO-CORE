@@ -1,10 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:sqflite_sqlcipher/sqflite.dart' as sqlcipher;
 import 'package:tawasul_pro/core/app_providers.dart';
 import 'package:tawasul_pro/core/identity/identity_models.dart';
+import 'package:tawasul_pro/core/storage/encrypted_database.dart';
+import 'package:tawasul_pro/core/storage/database_schema.dart';
 import 'package:tawasul_pro/features/classification/data/classification_repository.dart';
+import 'package:tawasul_pro/features/classification/data/classification_rules_repository.dart';
 import 'package:tawasul_pro/features/classification/domain/classification_models.dart';
+import 'package:tawasul_pro/features/classification/domain/classification_rule_engine.dart';
 import 'package:tawasul_pro/features/classification/presentation/classification_workshop_page.dart';
 import 'package:tawasul_pro/features/contacts/domain/contact.dart';
 import 'package:tawasul_pro/features/import/domain/import_models.dart';
@@ -17,6 +23,8 @@ class _FakeClassificationRepository implements ClassificationRepository {
           : _contacts;
   WorkshopFilter lastFilter = const WorkshopFilter();
   List<String> appliedIds = <String>[];
+  int filterApplyCalls = 0;
+  int archiveFilterCalls = 0;
   ClassificationAction? lastAction;
   String? lastTagName;
 
@@ -24,7 +32,10 @@ class _FakeClassificationRepository implements ClassificationRepository {
   Future<int> countMatching(WorkshopFilter filter) async => _matching(filter).length;
 
   @override
-  Future<int> archiveMatchingFilter(WorkshopFilter filter) async => _matching(filter).length;
+  Future<int> archiveMatchingFilter(WorkshopFilter filter) async {
+    archiveFilterCalls++;
+    return _matching(filter).length;
+  }
 
   @override
   Future<int> archiveEntityIds(Iterable<String> entityIds) async => entityIds.length;
@@ -45,6 +56,7 @@ class _FakeClassificationRepository implements ClassificationRepository {
 
   @override
   Future<int> applyBatchToFilter({required WorkshopFilter filter, required ClassificationAction action, String? tagName, String? fromTagName, String source = 'bulk'}) async {
+    filterApplyCalls++;
     appliedIds = _matching(filter).map((item) => item.id).toList();
     lastAction = action;
     lastTagName = tagName;
@@ -93,7 +105,17 @@ class _FakeClassificationRepository implements ClassificationRepository {
   }
 }
 
+class _TestEncryptedDatabase extends EncryptedDatabase {
+  final sqlcipher.Database handle;
+
+  _TestEncryptedDatabase(this.handle);
+
+  @override
+  sqlcipher.Database get database => handle;
+}
+
 void main() {
+  setUpAll(() => sqfliteFfiInit());
   testWidgets('Arabic classification workshop filters and applies a batch tag', (tester) async {
     final repository = _FakeClassificationRepository(<WorkshopContact>[
       const WorkshopContact(
@@ -171,5 +193,168 @@ void main() {
     expect(repository.lastTagName, 'مهم');
     expect(find.text('تم تطبيق الإجراء على 1 جهة.'), findsOneWidget);
     expect(tester.takeException(), isNull);
+    // ignore: avoid_print
+    print('SPRINT3A_TEST_PASS RTL workshop filter, selection, and categorization widget');
+  });
+
+
+  testWidgets('RTL one-time adoption banner shows numeric counts then acknowledges once', (tester) async {
+    final database = await databaseFactoryFfi.openDatabase(
+      inMemoryDatabasePath,
+      options: OpenDatabaseOptions(singleInstance: false),
+    );
+    await database.execute('CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at_utc TEXT NOT NULL)');
+    await database.insert('app_settings', <String, Object?>{
+      'key': 'sprint3a_adoption_summary_acked', 'value': '0', 'updated_at_utc': '2026-01-01T00:00:00Z',
+    });
+    var summaryReads = 0;
+    final encrypted = _TestEncryptedDatabase(database);
+    final repository = _FakeClassificationRepository(const <WorkshopContact>[]);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        encryptedDatabaseProvider.overrideWith((ref) async => encrypted),
+        categoryAdoptionSummaryProvider.overrideWith((ref) async {
+          summaryReads++;
+          return summaryReads == 1 ? const <String, int>{'adopted': 4, 'added': 15} : null;
+        }),
+        classificationRepositoryProvider.overrideWith((ref) async => repository),
+        tagsProvider.overrideWith((ref) async => const <TagRecord>[]),
+        importJobsProvider.overrideWith((ref) async => const <ImportJobRecord>[]),
+        contactsProvider('').overrideWith((ref) async => const <Contact>[]),
+        categoryCountsProvider.overrideWith((ref) async => const <String, int>{}),
+        recentClassificationHistoryProvider.overrideWith((ref) async => const <Map<String, Object?>>[]),
+      ],
+      child: const MaterialApp(home: Directionality(textDirection: TextDirection.rtl, child: ClassificationWorkshopPage())),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('تم تبنّي 4 تصنيفاً قائماً وإضافة 15 تصنيفاً افتراضياً'), findsOneWidget);
+    await tester.tap(find.text('حسناً'));
+    await tester.pumpAndSettle();
+    expect((await database.query('app_settings', columns: <String>['value'], where: 'key = ?', whereArgs: const <Object?>['sprint3a_adoption_summary_acked'])).single['value'], '1');
+    expect(find.text('تم تبنّي 4 تصنيفاً قائماً وإضافة 15 تصنيفاً افتراضياً'), findsNothing);
+    expect(summaryReads, greaterThanOrEqualTo(2));
+    // ignore: avoid_print
+    print('SPRINT3A_TEST_PASS RTL one-time adoption banner acknowledges numeric counts');
+    await database.close();
+  });
+
+  testWidgets('RTL bulk control selects all matching rows, categorizes, exposes five trust tiers, and confirms reversible archive', (tester) async {
+    final repository = _FakeClassificationRepository(<WorkshopContact>[
+      const WorkshopContact(id: 'bulk-a', displayName: 'ألف', primaryPhone: '', normalizedE164: '', operatorPrefix: '', tagNames: <String>[], importBatchId: ''),
+      const WorkshopContact(id: 'bulk-b', displayName: 'باء', primaryPhone: '', normalizedE164: '', operatorPrefix: '', tagNames: <String>[], importBatchId: ''),
+    ]);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        classificationRepositoryProvider.overrideWith((ref) async => repository),
+        tagsProvider.overrideWith((ref) async => const <TagRecord>[]),
+        importJobsProvider.overrideWith((ref) async => const <ImportJobRecord>[]),
+        contactsProvider('').overrideWith((ref) async => const <Contact>[]),
+        categoryAdoptionSummaryProvider.overrideWith((ref) async => null),
+        categoryCountsProvider.overrideWith((ref) async => const <String, int>{}),
+        recentClassificationHistoryProvider.overrideWith((ref) async => const <Map<String, Object?>>[]),
+      ],
+      child: const MaterialApp(home: Directionality(textDirection: TextDirection.rtl, child: ClassificationWorkshopPage())),
+    ));
+    await tester.pumpAndSettle();
+    final selectAll = find.byKey(const ValueKey<String>('select-all-matching'));
+    await tester.ensureVisible(selectAll);
+    await tester.tap(selectAll);
+    await tester.pumpAndSettle();
+    expect(find.text('تم تحديد 2 جهة مطابقة للفلتر الحالي.'), findsOneWidget);
+    final tag = find.byKey(const ValueKey<String>('workshop-tag'));
+    await tester.ensureVisible(tag);
+    await tester.enterText(tag, 'تصنيف جماعي');
+    final apply = find.byKey(const ValueKey<String>('workshop-apply'));
+    await tester.ensureVisible(apply);
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    expect(repository.filterApplyCalls, 1);
+    expect(repository.appliedIds, <String>['bulk-a', 'bulk-b']);
+    expect(repository.lastTagName, 'تصنيف جماعي');
+
+    final trustPicker = find.byType(DropdownButtonFormField<TrustLevel>);
+    await tester.ensureVisible(trustPicker);
+    await tester.tap(trustPicker);
+    await tester.pumpAndSettle();
+    for (final tier in <String>['ثقة جداً', 'ثقة', 'غير متأكد منه', 'غير ثقة', 'غير ثقة مطلقاً']) {
+      expect(find.text(tier), findsWidgets);
+    }
+    await tester.tap(find.text('ثقة جداً').last);
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(selectAll);
+    await tester.tap(selectAll);
+    await tester.pumpAndSettle();
+    final archive = find.text('أرشفة آمنة');
+    await tester.ensureVisible(archive);
+    await tester.tap(archive);
+    await tester.pumpAndSettle();
+    expect(find.text('أرشفة الجهات (يمكن استعادتها لاحقاً)'), findsOneWidget);
+    expect(find.text('سيتم تطبيق الإجراء على 2 جهة نشطة. هل تريد المتابعة؟'), findsOneWidget);
+    await tester.tap(find.text('تأكيد'));
+    await tester.pumpAndSettle();
+    expect(repository.archiveFilterCalls, 1);
+    expect(find.text('تمت أرشفة 2 جهة بأمان.'), findsOneWidget);
+    // ignore: avoid_print
+    print('SPRINT3A_TEST_PASS RTL Select All matching, bulk categorize, five-tier trust picker, reversible archive confirmation');
+  });
+
+  testWidgets('C15 RTL grouped suggestion approval shows match-strength badges and classification history', (tester) async {
+    final database = await databaseFactoryFfi.openDatabase(
+      inMemoryDatabasePath,
+      options: OpenDatabaseOptions(singleInstance: false),
+    );
+    await DatabaseSchema.create(database, DatabaseSchema.version);
+    await DatabaseSchema.ensureSprint3ARuleSchema(database);
+    await database.insert('tags', <String, Object?>{
+      'id': 'cat-a', 'name': 'الأصدقاء', 'slug': 'widget-friends',
+      'created_at_utc': '2026-01-01T00:00:00Z',
+    });
+    final categories = _FakeClassificationRepository(const <WorkshopContact>[]);
+    final rules = ClassificationRulesRepository(database: database, categories: categories);
+    final result = ClassificationScanResult(
+      suggestions: const <ClassificationSuggestion>[
+        ClassificationSuggestion(entityId: 'suggest-a', ruleId: 'rule-a', ruleName: 'قاعدة أ', categoryId: 'cat-a', categoryName: 'الأصدقاء', matchStrength: MatchStrength.contains),
+        ClassificationSuggestion(entityId: 'suggest-b', ruleId: 'rule-b', ruleName: 'قاعدة ب', categoryId: 'cat-a', categoryName: 'الأصدقاء', matchStrength: MatchStrength.equals),
+      ],
+      groupedCategoryCounts: const <String, int>{'الأصدقاء': 2},
+      ruleEvaluations: 2, eligibleContactsCount: 2, enabledRulesCount: 1, alreadyAssignedPairs: 0, dismissedPairs: 0,
+    );
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        classificationRepositoryProvider.overrideWith((ref) async => categories),
+        classificationRulesRepositoryProvider.overrideWith((ref) async => rules),
+        classificationScanProvider.overrideWith((ref) async => result),
+        tagsProvider.overrideWith((ref) async => const <TagRecord>[]),
+        importJobsProvider.overrideWith((ref) async => const <ImportJobRecord>[]),
+        contactsProvider('').overrideWith((ref) async => const <Contact>[]),
+        categoryAdoptionSummaryProvider.overrideWith((ref) async => null),
+        categoryCountsProvider.overrideWith((ref) async => const <String, int>{}),
+        recentClassificationHistoryProvider.overrideWith((ref) async => <Map<String, Object?>>[
+          <String, Object?>{'action': 'assigned', 'category_name_snapshot': 'الأصدقاء', 'source': 'bulk', 'changed_at_utc': '2026-01-02T00:00:00Z'},
+        ]),
+      ],
+      child: const MaterialApp(home: Directionality(textDirection: TextDirection.rtl, child: ClassificationWorkshopPage())),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('قواعد التصنيف والاقتراحات'));
+    await tester.pumpAndSettle();
+    expect(find.text('قوة التطابق: جزئي'), findsOneWidget);
+    expect(find.text('قوة التطابق: مطابق تماماً'), findsOneWidget);
+    expect(find.textContaining('confidenceScore'), findsNothing);
+    await tester.tap(find.text('اعتماد الكل'));
+    await tester.pumpAndSettle();
+    expect(find.text('اعتماد كل الاقتراحات'), findsOneWidget);
+    await tester.tap(find.text('تأكيد'));
+    await tester.pumpAndSettle();
+    expect(categories.appliedIds, <String>['suggest-a', 'suggest-b']);
+    expect(categories.lastAction, ClassificationAction.assign);
+    await tester.tap(find.text('سجل التصنيف'));
+    await tester.pumpAndSettle();
+    expect(find.text('assigned · الأصدقاء'), findsOneWidget);
+    expect(find.text('bulk · 2026-01-02T00:00:00Z'), findsOneWidget);
+    // ignore: avoid_print
+    print('SPRINT3A_TEST_PASS C15 RTL grouped suggestion batch approval, قوة التطابق badge, and history view');
+    await database.close();
   });
 }

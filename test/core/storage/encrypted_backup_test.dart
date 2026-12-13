@@ -76,6 +76,22 @@ void main() {
     await batch.commit(noResult: true);
     await database.transaction<void>((transaction) async {
       await DatabaseSchema.ensureSprint3ARuleSchema(transaction);
+      for (var index = 0; index < 5; index++) {
+        await transaction.update(
+          'entities',
+          <String, Object?>{'trust_level': const <String>['very_trusted', 'trusted', 'unknown', 'suspicious', 'blocked'][index]},
+          where: 'id = ?',
+          whereArgs: <Object?>['entity-$index'],
+        );
+      }
+      final category = (await transaction.query('tags', columns: <String>['id'], limit: 1)).single['id'] as String;
+      await transaction.update('tags', <String, Object?>{
+        'sort_order': 77,
+        'updated_at_utc': '2026-12-01T08:00:00.000Z',
+      }, where: 'id = ?', whereArgs: <Object?>[category]);
+      await transaction.insert('entity_tags', <String, Object?>{
+        'entity_id': 'entity-0', 'tag_id': category,
+      });
       await transaction.insert('contact_trust_history', <String, Object?>{
         'id': 'trust-audit-proof', 'entity_id': 'entity-0', 'old_level': 'unknown',
         'new_level': 'trusted', 'changed_at': '2026-12-01T08:00:00.000Z',
@@ -122,6 +138,14 @@ void main() {
       <String, Object?>{'merged_into_entity_id': 'entity-6'},
       where: "id = 'entity-7'",
     );
+    final expectedTables = <String, List<Map<String, Object?>>>{
+      for (final table in <String>[
+        'entities', 'entity_phones', 'tags', 'entity_tags',
+        'classification_history', 'classification_rules',
+        'classification_suggestion_dismissals', 'contact_trust_history',
+      ])
+        table: await live.query(table, orderBy: table == 'entity_tags' ? 'entity_id, tag_id' : 'id'),
+    };
     final service = EncryptedBackupService(
       sourcePath: dbPath,
       passphrase: _passphrase,
@@ -164,12 +188,23 @@ void main() {
     final phones = (await restored.rawQuery('SELECT COUNT(*) AS c FROM entity_phones'))
         .single;
     expect(phones['c'], 12);
-    expect((await restored.rawQuery('SELECT COUNT(*) AS c FROM contact_trust_history')).single['c'], 1);
-    expect((await restored.rawQuery('SELECT COUNT(*) AS c FROM classification_history')).single['c'], 1);
-    expect((await restored.rawQuery('SELECT COUNT(*) AS c FROM classification_rules')).single['c'], greaterThan(0));
-    expect((await restored.rawQuery('SELECT COUNT(*) AS c FROM classification_suggestion_dismissals')).single['c'], 1);
+    for (final entry in expectedTables.entries) {
+      expect(
+        await restored.query(entry.key, orderBy: entry.key == 'entity_tags' ? 'entity_id, tag_id' : 'id'),
+        entry.value,
+        reason: '${entry.key} rows must round-trip byte-for-byte at the SQL row level',
+      );
+    }
+    expect(
+      (await restored.query('entities', columns: <String>['trust_level'], where: 'id IN (?, ?, ?, ?, ?)', whereArgs: const <Object?>['entity-0', 'entity-1', 'entity-2', 'entity-3', 'entity-4'], orderBy: 'id'))
+          .map((row) => row['trust_level']),
+      <String>['very_trusted', 'trusted', 'unknown', 'suspicious', 'blocked'],
+    );
+    expect((await restored.rawQuery('PRAGMA integrity_check')).single.values.first, 'ok');
     // ignore: avoid_print
-    print('SPRINT3A_BACKUP_RESTORE tables=classification_rules,classification_suggestion_dismissals,classification_history,contact_trust_history integrity=ok');
+    print('SPRINT3A_BACKUP_RESTORE tables=${expectedTables.keys.join(',')} integrity=ok');
+    // ignore: avoid_print
+    print('SPRINT3A_TEST_PASS C8 encrypted backup/restore round-trip preserves Sprint 3A schema and row contents');
     await restored.close();
 
     // The service itself can open its own snapshot with the right key…
