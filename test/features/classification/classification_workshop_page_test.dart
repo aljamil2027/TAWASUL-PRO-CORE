@@ -199,12 +199,16 @@ void main() {
 
 
   testWidgets('RTL one-time adoption banner shows numeric counts then acknowledges once', (tester) async {
+    // ignore: avoid_print
+    print('ADOPTION_WIDGET_TEST before_database');
     final database = await databaseFactoryFfi.openDatabase(
       inMemoryDatabasePath,
       options: OpenDatabaseOptions(singleInstance: false),
     );
     await DatabaseSchema.create(database, DatabaseSchema.version);
     await DatabaseSchema.ensureSprint3ARuleSchema(database);
+    // ignore: avoid_print
+    print('ADOPTION_WIDGET_TEST after_schema');
     await database.insert('app_settings', <String, Object?>{
       'key': 'sprint3a_adoption_summary_acked', 'value': '0', 'updated_at_utc': '2026-01-01T00:00:00Z',
     });
@@ -215,6 +219,8 @@ void main() {
       overrides: [
         encryptedDatabaseProvider.overrideWith((ref) async => encrypted),
         categoryAdoptionSummaryProvider.overrideWith((ref) async {
+          // ignore: avoid_print
+          print('ADOPTION_WIDGET_TEST summary_read=$summaryReads');
           summaryReads++;
           return summaryReads == 1 ? const <String, int>{'adopted': 4, 'added': 15} : null;
         }),
@@ -247,7 +253,7 @@ void main() {
     // ignore: avoid_print
     print('SPRINT3A_TEST_PASS RTL one-time adoption banner acknowledges numeric counts');
     await database.close();
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
   testWidgets('RTL bulk control selects all matching rows, categorizes, exposes five trust tiers, and confirms reversible archive', (tester) async {
     final repository = _FakeClassificationRepository(<WorkshopContact>[
