@@ -39,6 +39,17 @@ EntityType entityTypeFromValue(String? value) {
   );
 }
 
+String trustLevelArabicLabel(TrustLevel value) => switch (value) {
+      TrustLevel.veryTrusted => 'ثقة جداً',
+      TrustLevel.trusted => 'ثقة',
+      TrustLevel.unknown => 'غير متأكد منه',
+      TrustLevel.suspicious => 'غير ثقة',
+      TrustLevel.blocked => 'غير ثقة مطلقاً',
+      TrustLevel.needsFollowUp => 'يحتاج متابعة',
+      TrustLevel.spam => 'رسائل مزعجة',
+      TrustLevel.potentialFraud => 'احتيال محتمل',
+    };
+
 String trustLevelValue(TrustLevel value) {
   return switch (value) {
     TrustLevel.veryTrusted => 'very_trusted',
@@ -211,6 +222,8 @@ class TagRecord {
   final String colorHex;
   final String iconKey;
   final bool isSystem;
+  final int sortOrder;
+  final String? updatedAtUtc;
 
   const TagRecord({
     required this.id,
@@ -219,6 +232,8 @@ class TagRecord {
     required this.colorHex,
     required this.iconKey,
     required this.isSystem,
+    this.sortOrder = 0,
+    this.updatedAtUtc,
   });
 }
 

@@ -75,7 +75,9 @@ WHERE p.is_active = 1 AND e.merged_into_entity_id IS NULL AND e.is_archived = 0
         limit: 100,
       )).cast<Map<String, Object?>>();
 
-  Future<void> undo(String mergeId) => mergeRepository.undoMerge(mergeId);
+  Future<void> undo(String mergeId) async {
+    await mergeRepository.undoMerge(mergeId);
+  }
 
   Future<void> restoreAbsorbedOnly(String mergeId) =>
       mergeRepository.restoreAbsorbedOnly(mergeId);

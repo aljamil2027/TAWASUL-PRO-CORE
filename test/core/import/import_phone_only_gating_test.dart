@@ -160,8 +160,13 @@ void main() {
         expect(existing['revision'], 1);
         expect(existing['merged_into_entity_id'], isNull);
         await repository.rollback(job);
-        expect(await db.query('entities'), hasLength(1));
-        expect((await db.query('entities')).single['id'], 'existing');
+        final activeAfterRollback = await db.query(
+          'entities',
+          where: 'is_archived = 0',
+        );
+        expect(activeAfterRollback, hasLength(1));
+        expect(activeAfterRollback.single['id'], 'existing');
+        expect(await db.query('entities', where: 'is_archived = 1'), isEmpty);
         _pass(
           'phone-only gating populated DB keeps name-only rows actionable and phones reviewable',
         );

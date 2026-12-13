@@ -67,8 +67,24 @@ class EncryptedDatabase {
       await DatabaseSchema.ensureContactIntelligenceSchema(transaction);
       await DatabaseSchema.ensureSoftMergeSchema(transaction);
     });
+    await _ensureSprint3ACategoriesPostOpen();
     _fts5Supported = await DatabaseSchema.ensureSearchSchema(database);
     return filePath;
+  }
+
+  Future<void> _ensureSprint3ACategoriesPostOpen() async {
+    await DatabaseSchema.prepareAndAdoptSprint3ACategories(
+      database,
+      createBackup: () async {
+        final snapshot = await createBackupSnapshot(destinationPath: defaultBackupPath());
+        if (!snapshot.verified) {
+          throw StateError('The pre-seed encrypted backup did not verify.');
+        }
+      },
+    );
+    await database.transaction<void>((transaction) async {
+      await DatabaseSchema.ensureSprint3ARuleSchema(transaction);
+    });
   }
 
   /// Builds the backup helper bound to this database's stored key.

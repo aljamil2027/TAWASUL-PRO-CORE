@@ -107,6 +107,20 @@ class ContactsRepository {
     );
   }
 
+  Future<int> setTrustLevelBatch(
+    Iterable<String> entityIds, {
+    required TrustLevel level,
+    String reason = '',
+    String note = '',
+    String changedBy = 'user',
+  }) => identity.setTrustLevelBatch(
+        entityIds,
+        level: level,
+        reason: reason,
+        note: note,
+        changedBy: changedBy,
+      );
+
   Future<void> setPhoneStatus({
     required String phoneId,
     required PhoneStatus status,

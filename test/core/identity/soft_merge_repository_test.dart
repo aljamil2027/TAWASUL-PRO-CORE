@@ -169,8 +169,9 @@ void main() {
       await db.rawUpdate("UPDATE contact_aliases SET alias_value = 'اسم عدله المستخدم' WHERE id = 'alias-a'");
       await db.rawUpdate("UPDATE tags SET name = 'وسم تغير' WHERE id = 'tag-a'");
       final result = await repository.restoreAbsorbedOnly(mergeId);
-      expect(result.skipped.map((item) => item.type), containsAll(<String>['phone', 'alias', 'tag']));
-      expect(result.nonPiiSummary['skippedCount'], 3);
+      expect(result.skipped.map((item) => item.type), containsAll(<String>['phone', 'alias']));
+      expect(result.skipped.map((item) => item.type), isNot(contains('tag')));
+      expect(result.nonPiiSummary['skippedCount'], 2);
       final serialized = result.nonPiiSummary.toString();
       expect(serialized, isNot(contains('سياق شخصي')));
       expect(serialized, isNot(contains('+967700000002')));

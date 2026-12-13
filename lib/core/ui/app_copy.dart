@@ -13,14 +13,14 @@ String tr(BuildContext context, String arabic, String english) {
 /// Arabic/English label for the Sprint 1 eight-state trust scale.
 String trustLevelLabel(BuildContext context, TrustLevel level) {
   return switch (level) {
-    TrustLevel.veryTrusted => tr(context, 'موثوق جداً', 'Very trusted'),
-    TrustLevel.trusted => tr(context, 'موثوق', 'Trusted'),
-    TrustLevel.needsFollowUp => tr(context, 'يحتاج متابعة', 'Needs follow-up'),
-    TrustLevel.unknown => tr(context, 'غير معروف', 'Unknown'),
-    TrustLevel.suspicious => tr(context, 'مشكوك فيه', 'Suspicious'),
-    TrustLevel.spam => tr(context, 'مزعج', 'Spam'),
-    TrustLevel.blocked => tr(context, 'محظور', 'Blocked'),
-    TrustLevel.potentialFraud => tr(context, 'احتيالي محتمل', 'Potential fraud'),
+    TrustLevel.veryTrusted => tr(context, 'ثقة جداً', 'Very trusted'),
+    TrustLevel.trusted => tr(context, 'ثقة', 'Trusted'),
+    TrustLevel.unknown => tr(context, 'غير متأكد منه', 'Uncertain'),
+    TrustLevel.suspicious => tr(context, 'غير ثقة', 'Untrusted'),
+    TrustLevel.blocked => tr(context, 'غير ثقة مطلقاً', 'Never trust'),
+    TrustLevel.needsFollowUp => tr(context, 'يحتاج متابعة (قديم)', 'Needs follow-up (legacy)'),
+    TrustLevel.spam => tr(context, 'رسائل مزعجة (قديم)', 'Spam (legacy)'),
+    TrustLevel.potentialFraud => tr(context, 'احتيال محتمل (قديم)', 'Potential fraud (legacy)'),
   };
 }
 

@@ -1,8 +1,8 @@
 /// Filters available in the bulk classification workspace. The values are
 /// local UI state; the repository translates them into bounded SQL.
-enum WorkshopScope { all, uncategorized, importBatch, operatorPrefix, ftsSearch }
+enum WorkshopScope { all, uncategorized, importBatch, operatorPrefix, ftsSearch, category, trustTier }
 
-enum ClassificationAction { assign, move, clear }
+enum ClassificationAction { assign, remove, move, clear }
 
 /// The first six E.164 characters (`+96777`, for example) identify the
 /// country code plus the leading operator/prefix digits without guessing an
@@ -20,12 +20,16 @@ class WorkshopFilter {
   final String query;
   final String batchId;
   final String prefix;
+  final String categoryId;
+  final String trustValue;
 
   const WorkshopFilter({
     this.scope = WorkshopScope.all,
     this.query = '',
     this.batchId = '',
     this.prefix = '',
+    this.categoryId = '',
+    this.trustValue = '',
   });
 
   WorkshopFilter copyWith({
@@ -33,12 +37,16 @@ class WorkshopFilter {
     String? query,
     String? batchId,
     String? prefix,
+    String? categoryId,
+    String? trustValue,
   }) {
     return WorkshopFilter(
       scope: scope ?? this.scope,
       query: query ?? this.query,
       batchId: batchId ?? this.batchId,
       prefix: prefix ?? this.prefix,
+      categoryId: categoryId ?? this.categoryId,
+      trustValue: trustValue ?? this.trustValue,
     );
   }
 
@@ -48,10 +56,12 @@ class WorkshopFilter {
       other.scope == scope &&
       other.query == query &&
       other.batchId == batchId &&
-      other.prefix == prefix;
+      other.prefix == prefix &&
+      other.categoryId == categoryId &&
+      other.trustValue == trustValue;
 
   @override
-  int get hashCode => Object.hash(scope, query, batchId, prefix);
+  int get hashCode => Object.hash(scope, query, batchId, prefix, categoryId, trustValue);
 }
 
 class WorkshopContact {

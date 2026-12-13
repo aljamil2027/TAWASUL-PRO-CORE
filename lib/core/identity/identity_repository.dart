@@ -2,8 +2,10 @@ import 'package:sqflite_sqlcipher/sqflite.dart';
 
 import '../phone/phone_number_normalizer.dart';
 import '../storage/database_schema.dart';
+import '../storage/search_index_sync.dart';
 import '../text/arabic_text_normalizer.dart';
 import 'identity_models.dart';
+import 'tag_slugger.dart';
 import 'uuid_value.dart';
 
 class IdentityRepository {
@@ -83,7 +85,7 @@ class IdentityRepository {
   }
 
   Future<List<TagRecord>> listTags() async {
-    final rows = await database.query('tags', orderBy: 'is_system DESC, name COLLATE NOCASE ASC');
+    final rows = await database.query('tags', orderBy: 'is_system DESC, sort_order ASC, name COLLATE NOCASE ASC');
     return rows.map(_tagFromRow).toList(growable: false);
   }
 
@@ -434,12 +436,12 @@ class IdentityRepository {
       final currentRows = await transaction.query(
         'entities',
         columns: <String>['trust_level', 'revision'],
-        where: 'id = ?',
+        where: 'id = ? AND merged_into_entity_id IS NULL AND is_archived = 0',
         whereArgs: <Object?>[entityId],
         limit: 1,
       );
       if (currentRows.isEmpty) {
-        throw StateError('Entity $entityId was not found.');
+        throw StateError('Active entity was not found.');
       }
       final currentLevel =
           trustLevelFromValue(currentRows.single['trust_level'] as String?);
@@ -481,7 +483,68 @@ class IdentityRepository {
         source: 'app',
         isVerified: true,
       );
+      await SearchIndexSynchronizer.refresh(transaction, <String>[entityId]);
     });
+  }
+
+  /// Applies a user-confirmed trust transition in bounded transactions.
+  /// Merged and archived entities are deliberately excluded.
+  Future<int> setTrustLevelBatch(
+    Iterable<String> entityIds, {
+    required TrustLevel level,
+    String reason = '',
+    String note = '',
+    String changedBy = 'user',
+  }) async {
+    final ids = entityIds.toSet().toList(growable: false);
+    if (trustLevelRequiresReason(level) && reason.trim().isEmpty) {
+      throw ArgumentError.value(reason, 'reason', 'A reason is required for this trust level.');
+    }
+    var changedCount = 0;
+    for (var start = 0; start < ids.length; start += 400) {
+      final chunk = ids.skip(start).take(400).toList(growable: false);
+      await database.transaction<void>((transaction) async {
+        final placeholders = List<String>.filled(chunk.length, '?').join(', ');
+        final rows = await transaction.rawQuery('''
+SELECT id, trust_level, revision FROM entities
+WHERE id IN ($placeholders) AND is_archived = 0 AND merged_into_entity_id IS NULL
+''', chunk);
+        final now = _utcNow();
+        final refreshIds = <String>[];
+        for (final row in rows) {
+          final entityId = row['id'] as String;
+          final oldLevel = trustLevelFromValue(row['trust_level'] as String?);
+          if (oldLevel == level) continue;
+          await transaction.update('entities', <String, Object?>{
+            'trust_level': trustLevelValue(level),
+            'revision': (row['revision'] as int? ?? 1) + 1,
+            'updated_at_utc': now,
+          }, where: 'id = ? AND merged_into_entity_id IS NULL AND is_archived = 0',
+              whereArgs: <Object?>[entityId]);
+          await _insertTrustHistory(
+            transaction, entityId: entityId, oldLevel: oldLevel, newLevel: level,
+            changedAt: now, reason: reason.trim(), note: note.trim(), changedBy: changedBy,
+          );
+          await _insertEvent(
+            transaction,
+            entityId: entityId,
+            eventType: 'trust_changed',
+            title: 'تغيير مستوى الثقة',
+            description: '${trustLevelValue(oldLevel)} → ${trustLevelValue(level)}${reason.trim().isEmpty ? '' : '\n${reason.trim()}'}',
+            occurredAtUtc: now,
+            recordedAtUtc: now,
+            source: 'app',
+            isVerified: true,
+          );
+          refreshIds.add(entityId);
+          changedCount++;
+        }
+        if (refreshIds.isNotEmpty) {
+          await SearchIndexSynchronizer.refresh(transaction, refreshIds);
+        }
+      });
+    }
+    return changedCount;
   }
 
   /// Adds one previous/alternative name directly from the profile screen.
@@ -674,26 +737,36 @@ class IdentityRepository {
 
   Future<List<String>> _historyEntityIds(String entityId) async {
     final rows = await database.query(
-      'entities',
-      columns: <String>['merged_into_entity_id'],
-      where: 'id = ?',
-      whereArgs: <Object?>[entityId],
-      limit: 1,
+      'entities', columns: <String>['id', 'merged_into_entity_id'],
     );
-    final survivorId = rows.isNotEmpty && rows.single['merged_into_entity_id'] is String
-        ? rows.single['merged_into_entity_id'] as String
-        : entityId;
-    final absorbedRows = await database.query(
-      'contact_merge_history',
-      columns: <String>['absorbed_entity_id'],
-      where: 'survivor_entity_id = ? AND undone_at_utc IS NULL',
-      whereArgs: <Object?>[survivorId],
-      orderBy: 'merged_at_utc ASC',
-    );
-    return <String>{
-      survivorId,
-      ...absorbedRows.map((row) => row['absorbed_entity_id'] as String),
-    }.toList(growable: false);
+    final parentById = <String, String>{};
+    final childrenByParent = <String, List<String>>{};
+    for (final row in rows) {
+      final id = row['id'] as String?;
+      final parent = row['merged_into_entity_id'] as String?;
+      if (id == null) continue;
+      if (parent != null && parent.isNotEmpty) {
+        parentById[id] = parent;
+        childrenByParent.putIfAbsent(parent, () => <String>[]).add(id);
+      }
+    }
+    var root = entityId;
+    final rootGuard = <String>{};
+    while (parentById.containsKey(root)) {
+      if (!rootGuard.add(root)) break;
+      final parent = parentById[root]!;
+      if (rootGuard.contains(parent)) break;
+      root = parent;
+    }
+    final visited = <String>{root};
+    final pending = <String>[root];
+    while (pending.isNotEmpty) {
+      final parent = pending.removeLast();
+      for (final child in childrenByParent[parent] ?? const <String>[]) {
+        if (visited.add(child)) pending.add(child);
+      }
+    }
+    return visited.toList(growable: false);
   }
 
   Future<List<EntityRecord>> _recordsFromRows(List<Map<String, Object?>> rows) async {
@@ -946,33 +1019,40 @@ class IdentityRepository {
 
   Future<void> _syncTags(dynamic executor, String entityId, List<String> names, String now) async {
     await executor.delete('entity_tags', where: 'entity_id = ?', whereArgs: <Object?>[entityId]);
-    final uniqueNames = names.map((name) => name.trim()).where((name) => name.isNotEmpty).toSet();
-    for (final name in uniqueNames) {
-      final existing = (await executor.query(
-        'tags',
-        where: 'name = ?',
-        whereArgs: <Object?>[name],
-        limit: 1,
-      ) as List).cast<Map<String, Object?>>();
+    final uniqueNames = <String, String>{};
+    for (final rawName in names) {
+      final name = rawName.trim();
+      final normalized = ArabicTextNormalizer.normalizeForComparison(name);
+      if (normalized.isNotEmpty) uniqueNames.putIfAbsent(normalized, () => name);
+    }
+    final rows = (await executor.query('tags') as List).cast<Map<String, Object?>>().toList();
+    final occupied = rows.map((row) => row['slug'] as String? ?? '').toSet();
+    for (final entry in uniqueNames.entries) {
+      final existing = rows.where((row) =>
+          ArabicTextNormalizer.normalizeForComparison(row['name'] as String? ?? '') == entry.key).toList();
       String tagId;
       if (existing.isEmpty) {
         tagId = UuidValue.v4();
+        final slug = TagSlugger.create(entry.value, occupied);
         await executor.insert('tags', <String, Object?>{
           'id': tagId,
-          'name': name,
-          'slug': '${_slug(name)}-${tagId.substring(0, 8)}',
+          'name': entry.value,
+          'slug': slug,
           'color_hex': '#0D7A6F',
           'icon_key': 'label',
           'is_system': 0,
           'created_at_utc': now,
+          'updated_at_utc': now,
         });
+        occupied.add(slug);
+        rows.add(<String, Object?>{'id': tagId, 'name': entry.value, 'slug': slug});
       } else {
-        tagId = existing.single['id'] as String;
+        tagId = existing.first['id'] as String;
       }
       await executor.insert('entity_tags', <String, Object?>{
         'entity_id': entityId,
         'tag_id': tagId,
-      });
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
     }
   }
 
@@ -1277,6 +1357,8 @@ class IdentityRepository {
       colorHex: row['color_hex'] as String? ?? '#0D7A6F',
       iconKey: row['icon_key'] as String? ?? 'label',
       isSystem: (row['is_system'] as int? ?? 0) == 1,
+      sortOrder: row['sort_order'] as int? ?? 0,
+      updatedAtUtc: row['updated_at_utc'] as String?,
     );
   }
 
@@ -1326,11 +1408,6 @@ class IdentityRepository {
     if (draft.displayName.trim().isEmpty) {
       throw ArgumentError.value(draft.displayName, 'displayName', 'A display name is required.');
     }
-  }
-
-  String _slug(String value) {
-    final normalized = ArabicTextNormalizer.normalize(value).toLowerCase();
-    return normalized.replaceAll(RegExp(r'[^a-z0-9\u0600-\u06ff]+'), '-').replaceAll(RegExp(r'^-|-$'), '');
   }
 
   String _utcNow() => DateTime.now().toUtc().toIso8601String();
