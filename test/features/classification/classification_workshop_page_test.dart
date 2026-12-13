@@ -1,4 +1,3 @@
-import 'package:flutter_localizations/flutter_localizations.dart' as flutter_localizations;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -244,7 +243,7 @@ void main() {
       ],
       child: MaterialApp(
         locale: const Locale('ar'),
-        localizationsDelegates: flutter_localizations.GlobalMaterialLocalizations.delegates,
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: const <Locale>[Locale('ar'), Locale('en')],
         home: const Directionality(textDirection: TextDirection.rtl, child: ClassificationWorkshopPage()),
       ),
@@ -345,7 +344,7 @@ void main() {
       ],
       child: MaterialApp(
         locale: const Locale('ar'),
-        localizationsDelegates: flutter_localizations.GlobalMaterialLocalizations.delegates,
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: const <Locale>[Locale('ar'), Locale('en')],
         home: const Directionality(textDirection: TextDirection.rtl, child: ClassificationWorkshopPage()),
       ),
