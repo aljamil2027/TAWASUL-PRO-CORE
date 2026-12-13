@@ -10,6 +10,7 @@ import 'package:tawasul_pro/core/storage/database_schema.dart';
 import 'package:tawasul_pro/features/classification/data/bulk_contact_exporter.dart';
 import 'package:tawasul_pro/features/classification/data/classification_repository.dart';
 import 'package:tawasul_pro/features/classification/data/classification_rules_repository.dart';
+import 'package:tawasul_pro/features/classification/domain/classification_models.dart';
 import 'package:tawasul_pro/features/classification/domain/classification_rule_engine.dart';
 import 'package:tawasul_pro/features/import/data/import_parsers.dart';
 
