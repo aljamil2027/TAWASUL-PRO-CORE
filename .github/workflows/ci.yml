@@ -247,6 +247,7 @@ jobs:
           required['PR8 screen polish and carryover'] = r'PR8_TEST_PASS screen_polish_and_carryover'
           required['PR10 validation and refresh'] = 'PR10_TEST_PASS backup_validation_and_refresh'
           required['PR10 candidate verification'] = 'PR10_TEST_PASS backup_candidate_verification'
+          required['PR10 settings creation'] = 'PR10_TEST_PASS backup_settings_creation_ui'
           required['PR9 import summary'] = 'PR9_TEST_PASS import_summary_breakdown'
           required['PR9 Home duplicate entry'] = 'PR9_TEST_PASS home_duplicate_entry'
           required['PR9 article avatar initials'] = 'PR9_TEST_PASS avatar_article_initials'
