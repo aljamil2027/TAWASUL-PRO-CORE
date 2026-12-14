@@ -117,7 +117,7 @@ void main() {
     await repository.rollback(old);
     expect(await count('number_triage_items'), 387);
     // ignore: avoid_print
-    print('PR7_RECOVERY_REIMPORT created=$created triage=$triage skipped=$skipped sourceRows=${ready.totalRows} invariant=true');
+    print('PR7_RECOVERY_REIMPORT created=$created skipped=$skipped review=$triage sourceRows=${ready.totalRows} invariant=true');
     // ignore: avoid_print
     print('PR7_TEST_PASS recovery');
   }, timeout: const Timeout(Duration(minutes: 3)));

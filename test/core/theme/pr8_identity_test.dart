@@ -79,6 +79,10 @@ void main() {
     expect(contactInitial('الأستاذة إيمان'), 'إ');
     expect(contactInitial('د. م. أحمد'), 'أ');
     expect(contactInitial('الدكتور'), 'ا');
+    expect(contactInitial('المعتصم بالله'), 'م');
+    expect(contactInitial('العائلة'), 'ع');
+    // ignore: avoid_print
+    print('PR9_TEST_PASS avatar_article_initials');
     expect(contactInitial('+967777123456'), isNull);
     expect(contactInitial(''), isNull);
     expect(arabicDigits('٠١٢٣٤٥٦٧٨٩ ۰۱۲۳۴۵۶۷۸۹'), '0123456789 0123456789');

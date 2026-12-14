@@ -32,6 +32,17 @@ void main() {
     expect(CommunicationUris.build(CommunicationChannel.whatsapp, valid).toString(), 'https://wa.me/201118847953');
     expect(CommunicationUris.build(CommunicationChannel.telegram, valid).toString(), 'https://t.me/+201118847953');
     expect(CommunicationUris.savedSignalUsernameUrl(valid.website), valid.website);
+    expect(CommunicationUris.build(CommunicationChannel.signal, valid), Uri.parse(valid.website));
+    final localPhone = Contact(id: 'local', displayName: 'محلي', phones: const [
+      ContactPhone(label: 'mobile', number: '777123456', isPrimary: true),
+    ]);
+    expect(CommunicationUris.build(CommunicationChannel.signal, localPhone).toString(),
+        'https://signal.me/#p/+967777123456');
+    final internationalPhone = Contact(id: 'intl', displayName: 'دولي', phones: const [
+      ContactPhone(label: 'mobile', number: '+12025550123', isPrimary: true),
+    ]);
+    expect(CommunicationUris.build(CommunicationChannel.signal, internationalPhone).toString(),
+        'https://signal.me/#p/+12025550123');
     expect(CommunicationUris.savedSignalUsernameUrl('https://signal.me/opaque'), 'https://signal.me/opaque');
     expect(CommunicationUris.savedSignalUsernameUrl('https://signal.me/#arbitrary'), 'https://signal.me/#arbitrary');
     for (final value in <String>[
@@ -93,8 +104,27 @@ void main() {
       bridge.opened = false;
       expect(await launcher.launch(CommunicationChannel.call, valid), ChannelLaunchResult.failed);
       expect(await db.query('timeline_events', where: 'entity_id = ?', whereArgs: ['one']), hasLength(5));
+      Uri? fallbackTarget;
+      final browserLauncher = CommunicationLauncher(
+        bridge: bridge,
+        repository: ContactsRepository(db),
+        signalBrowserFallback: (uri) async {
+          fallbackTarget = uri;
+          return true;
+        },
+      );
+      bridge.available = false;
+      expect(await browserLauncher.launch(CommunicationChannel.signal, valid), ChannelLaunchResult.opened);
+      expect(fallbackTarget.toString(), valid.website);
+      final signalEvents = (await db.query('timeline_events', where: 'entity_id = ?', whereArgs: ['one']))
+          .where((row) => row['event_type'] == 'communication_signal').toList();
+      expect(signalEvents, hasLength(2));
+      expect(signalEvents.last['title'], 'فُتح سيجنال');
+      expect(signalEvents.last['description'], 'فتح قناة التواصل بطلب المستخدم.');
       // ignore: avoid_print
       print('PR8_TEST_PASS channels_uri_and_logging');
+      // ignore: avoid_print
+      print('PR9_TEST_PASS signal_phone_link_fallback');
     } finally {
       await db.close();
     }

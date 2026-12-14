@@ -11,6 +11,7 @@ import '../../../core/ui/ltr_text.dart';
 import '../data/communication_launcher.dart';
 import '../domain/communication_channels.dart';
 import '../domain/contact.dart';
+import 'contact_card.dart' show channelActiveIconColor, channelCircleColor, channelDisabledIconColor, channelDisabledSurfaceColor;
 
 class ContactDetailPage extends ConsumerWidget {
   final Contact contact;
@@ -174,6 +175,12 @@ class _DetailsTab extends ConsumerWidget {
               ],
             ),
           ),
+        ),
+        Padding(
+          padding: const EdgeInsetsDirectional.only(start: 8, top: 4),
+          child: Text(CommunicationUris.signalPrivacyHint,
+              maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall),
         ),
         const SizedBox(height: 12),
         _SectionHeading(title: tr(context, 'أرقام الهاتف', 'Phone numbers')),
@@ -1011,6 +1018,7 @@ class _ChannelButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final installed = ref.watch(channelAvailableProvider(channel)).asData?.value ?? false;
+    final enabled = valid && (installed || channel == CommunicationChannel.signal);
     final icon = switch (channel) {
       CommunicationChannel.call => Icons.call_outlined,
       CommunicationChannel.whatsapp => Icons.chat_outlined,
@@ -1018,12 +1026,52 @@ class _ChannelButton extends ConsumerWidget {
       CommunicationChannel.telegram => Icons.send_outlined,
       CommunicationChannel.signal => Icons.forum_outlined,
     };
-    final reason = channel == CommunicationChannel.signal
-        ? CommunicationUris.missingSignalReason : CommunicationUris.missingPhoneReason;
-    final button = installed
-        ? FilledButton.tonalIcon(onPressed: valid ? onTap : null, icon: Icon(icon), label: Text(channel.label))
-        : OutlinedButton.icon(onPressed: valid ? onTap : null, icon: Icon(icon), label: Text(channel.label));
-    return Tooltip(message: valid ? channel.label : reason, child: button);
+    final hint = channel == CommunicationChannel.signal
+        ? '${valid ? '' : '${CommunicationUris.missingSignalReason} '}${CommunicationUris.signalPrivacyHint}'
+        : valid ? (installed ? '' : 'التطبيق غير مثبت أو غير متاح.') : CommunicationUris.missingPhoneReason;
+    final brightness = Theme.of(context).brightness;
+    final iconColor = enabled
+        ? channelActiveIconColor(channel, brightness)
+        : channelDisabledIconColor(brightness);
+    final circleColor = enabled
+        ? channelCircleColor(channel, brightness)
+        : channelDisabledSurfaceColor(brightness);
+    return Semantics(
+      label: channel.label,
+      hint: hint,
+      button: true,
+      enabled: enabled,
+      child: ExcludeSemantics(
+        child: Tooltip(
+          message: hint.isEmpty ? channel.label : hint,
+          child: SizedBox(
+            width: 76,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                InkWell(
+                  onTap: enabled ? onTap : null,
+                  customBorder: const CircleBorder(),
+                  child: Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: circleColor,
+                      border: enabled ? null : Border.all(color: iconColor),
+                    ),
+                    child: Icon(icon, color: iconColor, size: 22),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(channel.label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(color: iconColor)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

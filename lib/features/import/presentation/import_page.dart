@@ -40,7 +40,6 @@ class _ImportPageState extends ConsumerState<ImportPage> {
   ImportSourceType? _retrySource;
   ImportAnalysis? _analysis;
   String? _jobId;
-  Set<String>? _pendingServiceIds;
   int _step = 0;
   bool _busy = false;
   ImportProgress? _progress;
@@ -64,7 +63,6 @@ class _ImportPageState extends ConsumerState<ImportPage> {
       _progress = null;
       _analysis = null;
       _jobId = null;
-      _pendingServiceIds = null;
       _error = null;
       _permissionDenied = false;
     });
@@ -89,7 +87,6 @@ class _ImportPageState extends ConsumerState<ImportPage> {
       _busy = true;
       _analysis = null;
       _jobId = null;
-      _pendingServiceIds = null;
       _error = null;
       _permissionDenied = false;
       _filter = _ImportFilter.all;
@@ -199,17 +196,9 @@ class _ImportPageState extends ConsumerState<ImportPage> {
       if (!_isCurrentAnalysis(generation)) {
         return;
       }
-      Set<String>? pendingServiceIds;
-      try {
-        pendingServiceIds = await repository.pendingServiceCandidateIds(jobId);
-      } catch (_) {
-        // Keep the original accounting visible if the persisted review count
-        // cannot be read; never guess the number of pending items.
-      }
       if (!_isCurrentAnalysis(generation)) return;
       setState(() {
         _jobId = jobId;
-        _pendingServiceIds = pendingServiceIds;
         _busy = false;
       });
       ref.invalidate(importJobsProvider);
@@ -226,8 +215,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         _step = 0;
         _analysis = null;
         _jobId = null;
-        _pendingServiceIds = null;
-        _error = error is ImportAnalysisCancelled ? null : _friendlyError(error);
+          _error = error is ImportAnalysisCancelled ? null : _friendlyError(error);
         _progress = null;
       });
     }
@@ -564,7 +552,6 @@ class _ImportPageState extends ConsumerState<ImportPage> {
       bottomNavigationBar: _step == 2 && analysis != null
           ? _ImportCommitBar(
               analysis: analysis,
-              pendingServiceIds: _pendingServiceIds,
               busy: _busy,
               onCommit: _commit,
             )
@@ -971,21 +958,13 @@ class _ImportCommitBar extends StatelessWidget {
   final ImportAnalysis analysis;
   final bool busy;
   final VoidCallback onCommit;
-  final Set<String>? pendingServiceIds;
-
-  const _ImportCommitBar({required this.analysis, required this.pendingServiceIds, required this.busy, required this.onCommit});
+  const _ImportCommitBar({required this.analysis, required this.busy, required this.onCommit});
 
   @override
   Widget build(BuildContext context) {
     final canCommit = !busy && analysis.hasActionableDecisions;
     final plan = analysis.commitPlan;
-    final pending = pendingServiceIds;
-    final review = pending == null ? null : plan.candidates.where((item) =>
-      item.decision == ImportDecision.skip && pending.contains(item.candidateId)).length;
-    final summary = review == null ? plan.breakdown.summary :
-        'جديد ${plan.createCount} • تخطي ${plan.skipCount - review} • للمراجعة $review'
-        '${plan.mergeCount > 0 ? ' • دمج ${plan.mergeCount}' : ''}'
-        '${plan.overwriteCount > 0 ? ' • استبدال ${plan.overwriteCount}' : ''}';
+    final summary = plan.breakdown.summary;
     return Material(
       elevation: 10,
       color: Theme.of(context).colorScheme.surface,
@@ -1216,14 +1195,7 @@ class _BreakdownChips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(breakdown.summary),
-        Text('من المتخطّى: تكرار ${breakdown.duplicatesSkipped}'),
-        const Text('المعلّم يشمل جهات محفوظة وأكواد خدمة، وليس عدداً إضافياً.'),
-      ],
-    );
+    return Text(breakdown.summary);
   }
 }
 
@@ -1263,7 +1235,7 @@ class ImportHistorySection extends ConsumerWidget {
                         // Filenames such as `جهات الاتصال.vcf` must not invert
                         // their extension in the RTL history list.
                         title: LtrFilename(job.sourceLabel),
-                        subtitle: Text('${arabicKey(job.status.wireValue)} • ${job.totalRows} صف • جديد ${job.insertedCount} • دمج ${job.mergedCount} • تخطي ${job.skippedCount}'),
+                        subtitle: Text('${arabicKey(job.status.wireValue)} • ${job.totalRows} صف • ${job.breakdown.summary}'),
                         trailing: job.status == ImportJobStatus.committed
                             ? TextButton(
                                 onPressed: busy ? null : () => onRollback(job),

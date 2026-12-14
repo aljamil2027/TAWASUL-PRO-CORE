@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../domain/communication_channels.dart';
 import '../domain/contact.dart';
@@ -47,15 +48,43 @@ enum ChannelLaunchResult { opened, invalid, unavailable, failed }
 class CommunicationLauncher {
   final CommunicationBridge bridge;
   final ContactsRepository repository;
-  const CommunicationLauncher({required this.bridge, required this.repository});
+  final Future<bool> Function(Uri uri) signalBrowserFallback;
+
+  CommunicationLauncher({
+    required this.bridge,
+    required this.repository,
+    Future<bool> Function(Uri uri)? signalBrowserFallback,
+  }) : signalBrowserFallback = signalBrowserFallback ?? _openSignalInBrowser;
+
+  static Future<bool> _openSignalInBrowser(Uri uri) =>
+      launchUrl(uri, mode: LaunchMode.externalApplication);
 
   Future<ChannelLaunchResult> launch(CommunicationChannel channel, Contact contact, {String defaultCountryCode = '+967'}) async {
     final uri = CommunicationUris.build(channel, contact, defaultCountryCode: defaultCountryCode);
     if (uri == null) return ChannelLaunchResult.invalid;
-    if (!await bridge.isAvailable(channel)) return ChannelLaunchResult.unavailable;
-    // Signal is passed exactly as stored; it is never constructed from a number.
-    final target = channel == CommunicationChannel.signal ? contact.website : uri.toString();
-    if (!await bridge.open(channel, target)) return ChannelLaunchResult.failed;
+
+    bool opened;
+    if (channel == CommunicationChannel.signal) {
+      opened = false;
+      try {
+        if (await bridge.isAvailable(channel)) {
+          opened = await bridge.open(channel, uri.toString());
+        }
+      } catch (_) {
+        opened = false;
+      }
+      if (!opened) {
+        try {
+          opened = await signalBrowserFallback(uri);
+        } catch (_) {
+          opened = false;
+        }
+      }
+    } else {
+      if (!await bridge.isAvailable(channel)) return ChannelLaunchResult.unavailable;
+      opened = await bridge.open(channel, uri.toString());
+    }
+    if (!opened) return ChannelLaunchResult.failed;
     await repository.recordCommunication(entityId: contact.id, channel: channel.name, title: channel.openedTitle);
     return ChannelLaunchResult.opened;
   }

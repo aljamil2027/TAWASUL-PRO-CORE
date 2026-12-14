@@ -36,6 +36,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('4280'), findsOneWidget);
     expect(hydratedReads, 0);
+    final duplicateEntry = find.ancestor(
+      of: find.text('فحص التكرارات'),
+      matching: find.byType(ListTile),
+    );
+    expect(tester.widget<ListTile>(duplicateEntry).onTap, isNotNull);
+    // ignore: avoid_print
+    print('PR9_TEST_PASS home_duplicate_entry');
     // ignore: avoid_print
     print('PR8_TEST_PASS dashboard_refresh_without_hydration');
   });
