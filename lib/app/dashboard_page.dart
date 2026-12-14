@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app_providers.dart';
 import '../core/ui/app_copy.dart';
+import '../core/ui/contact_initial.dart';
 import '../features/contacts/domain/contact.dart';
 
 class DashboardPage extends ConsumerWidget {
@@ -388,12 +389,6 @@ class _ContactAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final name = contact.displayName.trim();
-    final initials = name.isEmpty ? Icons.person_outline : null;
-    return CircleAvatar(
-      child: initials == null
-          ? Text(String.fromCharCode(name.runes.first))
-          : Icon(initials),
-    );
+    return CircleAvatar(child: ContactInitial(contact.displayName));
   }
 }

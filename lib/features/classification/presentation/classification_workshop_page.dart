@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as path;
 
 import '../../../core/app_providers.dart';
+import '../../../core/theme/category_palette.dart';
 import '../../../core/identity/identity_models.dart';
 import '../../../core/ui/app_copy.dart';
 import '../../../core/ui/ltr_text.dart';
@@ -441,6 +442,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
                       ),
                       tags.maybeWhen(
                         data: (items) => Wrap(spacing: 5, children: items.take(8).map((tag) => ActionChip(
+                          avatar: Icon(CategoryPalette.resolve(tag.slug, storedHex: tag.colorHex).icon, color: CategoryPalette.resolve(tag.slug, storedHex: tag.colorHex).color),
                           label: Text(tag.name), onPressed: _busy ? null : () => setState(() { _tagController.text = tag.name; }),
                         )).toList(growable: false)),
                         orElse: () => const SizedBox.shrink(),

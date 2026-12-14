@@ -87,6 +87,7 @@ class ArabicTextNormalizer {
       'المهندس',
       'المهندسه',
       'الاستاذ',
+      'الاستاذه',
     };
     final normalized = normalizeForComparison(normalizedValue);
     final separator = normalized.indexOf(' ');

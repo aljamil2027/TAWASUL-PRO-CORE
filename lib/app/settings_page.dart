@@ -2,6 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app_providers.dart';
+import '../core/identity/identity_models.dart';
+import '../core/theme/trust_visual.dart';
 import '../core/ui/app_copy.dart';
 import '../core/ui/ltr_text.dart';
 import '../features/classification/presentation/classification_workshop_page.dart';
@@ -29,6 +31,24 @@ class SettingsPage extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
         children: <Widget>[
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text('دليل مؤشرات الثقة', style: Theme.of(context).textTheme.titleMedium),
+                  const Text('ألوان ورموز الثقة ثابتة ولا تتغير بتصنيف جهة الاتصال.'),
+                  Wrap(spacing: 6, children: <Widget>[
+                    for (final level in TrustLevel.values)
+                      if (level != TrustLevel.unknown) TrustChip(level: level),
+                  ]),
+                  const Text('غير محدد: بدون لون أو شارة.'),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(18),

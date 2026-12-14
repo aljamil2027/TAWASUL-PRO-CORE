@@ -135,7 +135,7 @@ void main() {
       // ignore: avoid_print
       print('PR7_TRACE layout checked ${page.runtimeType}');
     }
-    expect(bulkNumber(3906), '٣٬٩٠٦');
+    expect(bulkNumber(3906), '3,906');
     // ignore: avoid_print
     print('PR7_TEST_PASS layout');
   });

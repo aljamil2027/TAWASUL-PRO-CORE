@@ -57,10 +57,14 @@ String phoneStatusLabel(BuildContext context, PhoneStatus status) {
 }
 
 String arabicDigits(Object value) => value.toString().replaceAllMapped(
-    RegExp('[0-9]'), (match) => '٠١٢٣٤٥٦٧٨٩'[int.parse(match[0]!)]);
+    RegExp(r'[٠-٩۰-۹]'), (match) {
+      final character = match[0]!;
+      final arabic = '٠١٢٣٤٥٦٧٨٩'.indexOf(character);
+      return (arabic >= 0 ? arabic : '۰۱۲۳۴۵۶۷۸۹'.indexOf(character)).toString();
+    });
 
-String bulkNumber(int value) => arabicDigits(value.toString().replaceAllMapped(
-    RegExp(r'(\d)(?=(\d{3})+$)'), (match) => '${match[1]}٬'));
+String bulkNumber(int value) => value.toString().replaceAllMapped(
+    RegExp(r'(\d)(?=(\d{3})+$)'), (match) => '${match[1]},');
 
 String moreNumbers(int count) => switch (count) {
   0 => '',

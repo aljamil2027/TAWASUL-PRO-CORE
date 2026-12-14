@@ -9,6 +9,7 @@ import 'app/events_page.dart';
 import 'app/settings_page.dart';
 import 'core/app_providers.dart';
 import 'core/ui/app_copy.dart';
+import 'core/theme/app_tokens.dart';
 import 'features/contacts/presentation/contacts_page.dart';
 
 void main() {
@@ -63,28 +64,8 @@ class _TawasulAppState extends State<TawasulApp> {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF0F766E),
-          brightness: Brightness.light,
-        ),
-        useMaterial3: true,
-        inputDecorationTheme: const InputDecorationTheme(
-          border: OutlineInputBorder(),
-          filled: true,
-        ),
-      ),
-      darkTheme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF5EEAD4),
-          brightness: Brightness.dark,
-        ),
-        useMaterial3: true,
-        inputDecorationTheme: const InputDecorationTheme(
-          border: OutlineInputBorder(),
-          filled: true,
-        ),
-      ),
+      theme: AppTokens.theme(Brightness.light),
+      darkTheme: AppTokens.theme(Brightness.dark),
       themeMode: ThemeMode.system,
       builder: (context, child) => Directionality(
         textDirection: arabic ? TextDirection.rtl : TextDirection.ltr,

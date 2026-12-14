@@ -11,6 +11,7 @@ import '../../../core/identity/identity_models.dart';
 import '../../../core/identity/uuid_value.dart';
 import '../../../core/phone/phone_number_normalizer.dart' as phone_normalizer;
 import '../../../core/ui/app_copy.dart';
+import '../../../core/ui/contact_initial.dart';
 import '../../../core/ui/ltr_text.dart';
 import '../data/contacts_repository.dart';
 import '../domain/contact.dart';
@@ -889,7 +890,6 @@ class _AvatarPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final trimmed = name.trim();
     final avatarFile = avatarPath.trim();
     if (avatarFile.isNotEmpty && File(avatarFile).existsSync()) {
       return Center(
@@ -902,12 +902,8 @@ class _AvatarPreview extends StatelessWidget {
     return Center(
       child: CircleAvatar(
         radius: 42,
-        child: trimmed.isEmpty
-            ? const Icon(Icons.person_outline, size: 38)
-            : Text(
-                String.fromCharCode(trimmed.runes.first),
-                style: Theme.of(context).textTheme.headlineMedium,
-              ),
+        child: ContactInitial(name,
+          iconSize: 38, style: Theme.of(context).textTheme.headlineMedium),
       ),
     );
   }

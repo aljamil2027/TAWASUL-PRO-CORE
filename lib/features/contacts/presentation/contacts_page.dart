@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/app_providers.dart';
 import '../../../core/identity/identity_models.dart';
 import '../../../core/ui/app_copy.dart';
+import '../../../core/ui/contact_initial.dart';
+import '../../../core/theme/trust_visual.dart';
 import '../../../core/ui/ltr_text.dart';
 import '../../import/presentation/import_page.dart';
 import '../domain/contact.dart';
@@ -270,13 +272,15 @@ class _ContactsList extends StatelessWidget {
       itemBuilder: (context, index) {
         final contact = contacts[index];
         return Card(
-          child: ListTile(
+          clipBehavior: Clip.antiAlias,
+          child: Stack(children: <Widget>[
+            ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
             leading: _ContactAvatar(contact: contact),
             title: Row(
               children: <Widget>[
                 Expanded(child: Text(contact.displayName)),
-                if (contact.trustLevel != TrustLevel.unknown) Flexible(child: _TrustChip(level: contact.trustLevel)),
+                if (contact.trustLevel != TrustLevel.unknown) Flexible(child: TrustChip(level: contact.trustLevel)),
               ],
             ),
             subtitle: _ContactSubtitle(contact: contact),
@@ -301,6 +305,9 @@ class _ContactsList extends StatelessWidget {
               ],
             ),
           ),
+            if (contact.trustLevel != TrustLevel.unknown)
+              PositionedDirectional(start: 0, top: 0, bottom: 0, child: TrustEdge(level: contact.trustLevel)),
+          ]),
         );
       },
     );
@@ -410,31 +417,6 @@ class _ContactAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final name = contact.displayName.trim();
-    return CircleAvatar(
-      child: name.isEmpty
-          ? const Icon(Icons.person_outline)
-          : Text(String.fromCharCode(name.runes.first)),
-    );
-  }
-}
-
-class _TrustChip extends StatelessWidget {
-  final TrustLevel level;
-
-  const _TrustChip({required this.level});
-
-  @override
-  Widget build(BuildContext context) {
-    final label = trustLevelLabel(context, level);
-    return Chip(
-      avatar: Icon(switch (level) {
-        TrustLevel.trusted || TrustLevel.veryTrusted => Icons.verified_outlined,
-        TrustLevel.needsFollowUp => Icons.schedule,
-        _ => Icons.warning_amber,
-      }, size: 16),
-      label: Text(label, style: Theme.of(context).textTheme.labelSmall),
-      visualDensity: VisualDensity.compact,
-    );
+    return CircleAvatar(child: ContactInitial(contact.displayName));
   }
 }
