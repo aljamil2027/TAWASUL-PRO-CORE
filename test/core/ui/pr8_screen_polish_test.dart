@@ -37,7 +37,7 @@ void main() {
   });
 
   testWidgets('Home, collapsed details, Settings and filename geometry', (tester) async {
-    await tester.pumpWidget(ProviderScope(overrides: [
+    await tester.pumpWidget(ProviderScope(key: UniqueKey(), overrides: [
       dashboardContactCountProvider.overrideWith((ref) async => 4280),
       dashboardRecentContactsProvider.overrideWith((ref) async => const <Contact>[]),
       dashboardDecisionCountsProvider.overrideWith((ref) async => const DashboardDecisionCounts(duplicates: 1, triage: 2, uncategorized: 3, noPhone: 4)),
@@ -50,7 +50,7 @@ void main() {
     expect(find.text('4280'), findsOneWidget);
     // ignore: avoid_print
     print('PR8_TRACE decision counts rendered');
-    await tester.pumpWidget(ProviderScope(overrides: [
+    await tester.pumpWidget(ProviderScope(key: UniqueKey(), overrides: [
       tagsProvider.overrideWith((ref) async => const <TagRecord>[]),
       lifeDomainsProvider.overrideWith((ref) async => const <LifeDomainRecord>[]),
     ], child: const MaterialApp(locale: Locale('ar'), supportedLocales: [Locale('ar')],
@@ -63,7 +63,7 @@ void main() {
     expect(find.text('الاسم الكامل'), findsOneWidget);
     // ignore: avoid_print
     print('PR8_TRACE details expanded');
-    await tester.pumpWidget(ProviderScope(overrides: [
+    await tester.pumpWidget(ProviderScope(key: UniqueKey(), overrides: [
       defaultCountryCodeProvider.overrideWith((ref) async => '+967'),
     ], child: MaterialApp(locale: const Locale('ar'), supportedLocales: const [Locale('ar')],
       localizationsDelegates: [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate],
