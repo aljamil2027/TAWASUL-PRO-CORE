@@ -3,12 +3,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/app_providers.dart';
 import '../../../core/identity/identity_models.dart';
-import '../../../core/theme/trust_visual.dart';
 import '../../../core/ui/app_copy.dart';
-import '../../../core/ui/contact_initial.dart';
-import '../../../core/ui/ltr_text.dart';
+import '../../classification/presentation/classification_workshop_page.dart';
 import '../../import/presentation/import_page.dart';
 import '../domain/contact.dart';
+import 'contact_card.dart';
 import 'contact_detail_page.dart';
 import 'contact_form_page.dart';
 
@@ -99,6 +98,20 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
     ref.invalidate(dashboardContactCountProvider);
     ref.invalidate(dashboardRecentContactsProvider);
     ref.invalidate(archivedContactsProvider);
+    ref.invalidate(timelineEventsProvider);
+  }
+
+  Future<void> _startMultiSelect(Contact contact) async {
+    if (contact.isArchived) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('استعد جهة الاتصال قبل التصنيف الجماعي.')));
+      return;
+    }
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      builder: (_) => ClassificationWorkshopPage(initialSelectedIds: <String>[contact.id]),
+    ));
+    if (!mounted) return;
+    ref.invalidate(contactsProvider);
+    ref.invalidate(tagsProvider);
     ref.invalidate(timelineEventsProvider);
   }
 
@@ -220,6 +233,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
                 return _ContactsList(
                   contacts: filtered,
                   onOpen: _openDetail,
+                  onLongPress: _startMultiSelect,
                   onEdit: _openForm,
                   onArchive: _archiveOrRestore,
                   emptyMessage: _query.isNotEmpty
@@ -248,6 +262,7 @@ enum _ContactFilter { withoutPhone, all, archived, trusted, needsFollowUp }
 class _ContactsList extends StatelessWidget {
   final List<Contact> contacts;
   final ValueChanged<Contact> onOpen;
+  final ValueChanged<Contact> onLongPress;
   final ValueChanged<Contact> onEdit;
   final ValueChanged<Contact> onArchive;
   final String emptyMessage;
@@ -255,6 +270,7 @@ class _ContactsList extends StatelessWidget {
   const _ContactsList({
     required this.contacts,
     required this.onOpen,
+    required this.onLongPress,
     required this.onEdit,
     required this.onArchive,
     required this.emptyMessage,
@@ -271,82 +287,14 @@ class _ContactsList extends StatelessWidget {
       separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
         final contact = contacts[index];
-        return Card(
-          clipBehavior: Clip.antiAlias,
-          child: Stack(children: <Widget>[
-            ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-            leading: _ContactAvatar(contact: contact),
-            title: Row(
-              children: <Widget>[
-                Expanded(child: Text(contact.displayName)),
-                if (contact.trustLevel != TrustLevel.unknown) Flexible(child: TrustChip(level: contact.trustLevel)),
-              ],
-            ),
-            subtitle: _ContactSubtitle(contact: contact),
-            onTap: () => onOpen(contact),
-            trailing: PopupMenuButton<String>(
-              tooltip: tr(context, 'خيارات', 'Options'),
-              onSelected: (value) {
-                if (value == 'edit') {
-                  onEdit(contact);
-                } else if (value == 'archive') {
-                  onArchive(contact);
-                }
-              },
-              itemBuilder: (context) => <PopupMenuEntry<String>>[
-                PopupMenuItem(value: 'edit', child: Text(tr(context, 'تعديل', 'Edit'))),
-                PopupMenuItem(
-                  value: 'archive',
-                  child: Text(contact.isArchived
-                      ? tr(context, 'استعادة', 'Restore')
-                      : tr(context, 'نقل إلى الأرشيف', 'Archive')),
-                ),
-              ],
-            ),
-          ),
-            if (contact.trustLevel != TrustLevel.unknown)
-              PositionedDirectional(start: 0, top: 0, bottom: 0, child: TrustEdge(level: contact.trustLevel)),
-          ]),
+        return ContactCard(
+          contact: contact,
+          onOpen: () => onOpen(contact),
+          onLongPress: () => onLongPress(contact),
+          onEdit: () => onEdit(contact),
+          onArchive: () => onArchive(contact),
         );
       },
-    );
-  }
-}
-
-class _ContactSubtitle extends StatelessWidget {
-  final Contact contact;
-
-  const _ContactSubtitle({required this.contact});
-
-  @override
-  Widget build(BuildContext context) {
-    final primaryPhone = contact.primaryPhone;
-    final details = <String>[
-      if (contact.organization.isNotEmpty) contact.organization,
-      if (contact.category.isNotEmpty) contact.category,
-      ?primaryPhone,
-      if (contact.phones.length > 1) tr(context, moreNumbers(contact.phones.length - 1), '${contact.phones.length - 1} more numbers'),
-    ];
-    if (details.isEmpty) {
-      return Text(tr(context, 'لا توجد تفاصيل إضافية', 'No additional details'));
-    }
-    // The phone runs through LtrText so `+967…` never inverts inside the
-    // Arabic RTL list, while the surrounding copy keeps the ambient RTL.
-    final children = <Widget>[
-      for (var index = 0; index < details.length; index++) ...<Widget>[
-        if (index > 0) const Text(' • '),
-        if (primaryPhone != null && details[index] == primaryPhone)
-          LtrText(primaryPhone, maxLines: 1, overflow: TextOverflow.ellipsis)
-        else
-          Text(details[index], maxLines: 1, overflow: TextOverflow.ellipsis),
-      ],
-    ];
-    return Wrap(
-      spacing: 2,
-      runSpacing: 2,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: children,
     );
   }
 }
@@ -407,16 +355,5 @@ class _ErrorState extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-class _ContactAvatar extends StatelessWidget {
-  final Contact contact;
-
-  const _ContactAvatar({required this.contact});
-
-  @override
-  Widget build(BuildContext context) {
-    return CircleAvatar(child: ContactInitial(contact.displayName));
   }
 }

@@ -16,7 +16,8 @@ import '../domain/classification_models.dart';
 import '../domain/classification_rule_engine.dart';
 
 class ClassificationWorkshopPage extends ConsumerStatefulWidget {
-  const ClassificationWorkshopPage({super.key});
+  final List<String> initialSelectedIds;
+  const ClassificationWorkshopPage({this.initialSelectedIds = const <String>[], super.key});
 
   @override
   ConsumerState<ClassificationWorkshopPage> createState() => _ClassificationWorkshopPageState();
@@ -56,6 +57,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
   @override
   void initState() {
     super.initState();
+    _selectedIds.addAll(widget.initialSelectedIds);
     _tagController = TextEditingController();
   }
 

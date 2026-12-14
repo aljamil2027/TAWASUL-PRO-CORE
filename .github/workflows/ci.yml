@@ -242,6 +242,7 @@ jobs:
           required['PR8 performance'] = r'PR8_HOME_PERF contacts=4280 count_ms=[0-9]+ recent_ms=[0-9]+ contacts_list_ms=[0-9]+ hydrated_rows=[0-9]+'
           required['PR8 performance test'] = r'PR8_TEST_PASS perf_home_and_list'
           required['PR8 channel URI and logging'] = r'PR8_TEST_PASS channels_uri_and_logging'
+          required['PR8 contact card accessibility'] = r'PR8_TEST_PASS contact_card_and_a11y'
           for label in ('tokens_contrast', 'trust_and_categories', 'avatar_and_western_digits'):
               required['PR8 ' + label] = 'PR8_TEST_PASS ' + label
           required['PR7 clean install'] = 'PR7_CLEAN_INSTALL_IMPORT created=4280 triage=14 skipped=53 sourceRows=4333 invariant=true'
