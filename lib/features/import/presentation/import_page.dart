@@ -794,7 +794,7 @@ class _AnalysisSummary extends StatelessWidget {
               children: <Widget>[
                 const Text('معاينة '),
                 Expanded(
-                  child: LtrText(
+                  child: LtrText.filename(
                     analysis.sourceLabel,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.titleLarge,
@@ -1230,7 +1230,7 @@ class ImportHistorySection extends ConsumerWidget {
                         leading: const Icon(Icons.history),
                         // Filenames such as `جهات الاتصال.vcf` must not invert
                         // their extension in the RTL history list.
-                        title: LtrText(job.sourceLabel),
+                        title: LtrText.filename(job.sourceLabel),
                         subtitle: Text('${arabicKey(job.status.wireValue)} • ${job.totalRows} صف • جديد ${job.insertedCount} • دمج ${job.mergedCount} • تخطي ${job.skippedCount}'),
                         trailing: job.status == ImportJobStatus.committed
                             ? TextButton(

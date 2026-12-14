@@ -126,6 +126,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('مركز فرز الأرقام'), findsOneWidget);
+    expect(find.widgetWithText(AppBar, 'مراجعة الاستيراد'), findsOneWidget);
+    expect(find.widgetWithText(TextButton, 'مركز فرز الأرقام'), findsOneWidget);
     expect(find.text('أكواد خدمة'), findsOneWidget);
     expect(find.text('رقم ناقص'), findsOneWidget);
     expect(find.text('حذف المحدد'), findsOneWidget);

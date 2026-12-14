@@ -77,7 +77,7 @@ String localArabicTime(Object? value, {Duration? fixedOffset}) {
   const months = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
   final hour = (local.hour + 11) % 12 + 1;
   final minute = local.minute.toString().padLeft(2, '0');
-  return arabicDigits('${local.day} ${months[local.month - 1]} ${local.year} • $hour:$minute ${local.hour < 12 ? 'ص' : 'م'}');
+  return '${local.day} ${months[local.month - 1]} ${local.year} • $hour:$minute ${local.hour < 12 ? 'ص' : 'م'}';
 }
 
 String arabicKey(Object? key) => const {
@@ -95,6 +95,14 @@ String arabicKey(Object? key) => const {
 }[key] ?? 'غير محدد';
 
 String eventCopy(TimelineEventRecord event) {
+  if (event.eventType == 'import_summary') {
+    // Existing append-only events store a job ID. Never display it, even
+    // when the legacy payload is malformed.
+    final rows = RegExp(r'\brows:(\d+)\s*$').firstMatch(event.description)?[1];
+    if (rows == null) return 'تم اعتماد الاستيراد';
+    final count = rows.replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (match) => '${match[1]},');
+    return 'تم استيراد $count صفاً';
+  }
   if (event.eventType == 'phone_status_changed') return arabicKey(event.description);
   if (event.eventType != 'trust_changed') return event.description;
   final lines = event.description.split('\n');

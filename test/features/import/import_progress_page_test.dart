@@ -523,8 +523,8 @@ void main() {
       expect(find.text('اعتماد الاستيراد'), findsOneWidget);
       expect(find.text('أكمل القرارات'), findsNothing);
       expect(find.text('قرار المستخدم مطلوب'), findsNothing);
-      expect(find.widgetWithText(LtrText, 'جهات الاتصال.vcf'), findsOneWidget);
-      expect(tester.widget<Text>(find.text('جهات الاتصال.vcf')).textDirection, TextDirection.ltr);
+      expect(find.widgetWithText(LtrText, '\u2066\u2068جهات الاتصال\u2069\u200e.vcf\u2069'), findsOneWidget);
+      expect(tester.widget<Text>(find.text('\u2066\u2068جهات الاتصال\u2069\u200e.vcf\u2069')).textDirection, TextDirection.ltr);
       await tester.tap(button);
       await tester.pumpAndSettle();
       expect(repository.committedAnalysis, isNotNull);

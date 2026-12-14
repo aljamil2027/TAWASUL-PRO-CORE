@@ -12,8 +12,13 @@ import 'package:tawasul_pro/features/import/presentation/import_page.dart';
 
 void main() {
   test('fixed zone, midnight rollover and Arabic rule copy', () {
-    expect(localArabicTime('2026-12-13T20:23:00Z', fixedOffset: const Duration(hours: 3)), '١٣ ديسمبر ٢٠٢٦ • ١١:٢٣ م');
-    expect(localArabicTime('2026-12-13T21:00:00Z', fixedOffset: const Duration(hours: 3)), '١٤ ديسمبر ٢٠٢٦ • ١٢:٠٠ ص');
+    expect(localArabicTime('2026-12-13T20:23:00Z', fixedOffset: const Duration(hours: 3)), '13 ديسمبر 2026 • 11:23 م');
+    expect(localArabicTime('2026-12-13T21:00:00Z', fixedOffset: const Duration(hours: 3)), '14 ديسمبر 2026 • 12:00 ص');
+    expect(eventCopy(const TimelineEventRecord(
+      id: '1', entityId: '1', eventType: 'import_summary', title: 'استيراد',
+      description: 'import:00000000-0000-0000-0000-000000000000 rows:4333',
+      occurredAtUtc: '', recordedAtUtc: '', source: 'import', relatedEntityId: null, isVerified: true,
+    )), 'تم استيراد 4,333 صفاً');
     expect(['display_name','contains','phone_syntax_class','equals','ussdServiceCode'].map(arabicKey),
         ['الاسم','يحتوي على','تصنيف الرقم','يساوي','كود خدمة']);
   });

@@ -382,7 +382,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('إضافة · الأصدقاء'), findsOneWidget);
     expect(find.textContaining('إجراء جماعي · '), findsOneWidget);
-    expect(find.textContaining('يناير ٢٠٢٦'), findsOneWidget);
+    expect(find.textContaining('يناير 2026'), findsOneWidget);
+    final localTime = localArabicTime('2026-01-02T00:00:00Z');
+    expect(find.text('إجراء جماعي · $localTime'), findsOneWidget);
     expect(find.textContaining('2026-01-02T00:00:00Z'), findsNothing);
     // ignore: avoid_print
     print('SPRINT3A_TEST_PASS C15 RTL grouped suggestions, قوة التطابق badge without confidenceScore, and history view');

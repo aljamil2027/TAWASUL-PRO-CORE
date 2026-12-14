@@ -24,6 +24,17 @@ class LtrText extends StatelessWidget {
     this.textAlign,
   });
 
+  /// Keep the filename stem in its own direction and the dot and extension
+  /// in a separate LTR run. Strip embedded overrides only from display text.
+  factory LtrText.filename(String name, {TextStyle? style, TextOverflow? overflow}) {
+    final clean = name.replaceAll(RegExp(r'[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]'), '');
+    final dot = clean.lastIndexOf('.');
+    final label = dot > 0 && dot < clean.length - 1
+        ? '\u2066\u2068${clean.substring(0, dot)}\u2069\u200e${clean.substring(dot)}\u2069'
+        : clean;
+    return LtrText(label, style: style, overflow: overflow);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Directionality(
