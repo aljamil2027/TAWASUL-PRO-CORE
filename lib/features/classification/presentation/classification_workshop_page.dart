@@ -5,8 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as path;
 
 import '../../../core/app_providers.dart';
-import '../../../core/theme/category_palette.dart';
 import '../../../core/identity/identity_models.dart';
+import '../../../core/theme/category_palette.dart';
 import '../../../core/ui/app_copy.dart';
 import '../../../core/ui/ltr_text.dart';
 import '../../import/data/import_repository.dart';

@@ -8,8 +8,8 @@ import 'app/dashboard_page.dart';
 import 'app/events_page.dart';
 import 'app/settings_page.dart';
 import 'core/app_providers.dart';
-import 'core/ui/app_copy.dart';
 import 'core/theme/app_tokens.dart';
+import 'core/ui/app_copy.dart';
 import 'features/contacts/presentation/contacts_page.dart';
 
 void main() {

@@ -3,9 +3,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/app_providers.dart';
 import '../../../core/identity/identity_models.dart';
+import '../../../core/theme/trust_visual.dart';
 import '../../../core/ui/app_copy.dart';
 import '../../../core/ui/contact_initial.dart';
-import '../../../core/theme/trust_visual.dart';
 import '../../../core/ui/ltr_text.dart';
 import '../../import/presentation/import_page.dart';
 import '../domain/contact.dart';
