@@ -1,6 +1,6 @@
 import '../../../core/identity/identity_models.dart';
 import '../../../core/phone/phone_intelligence_engine.dart';
-import '../../../core/phone/phone_number_normalizer.dart';
+import '../../../core/phone/phone_number_normalizer.dart' as phone_normalizer;
 import 'contact.dart';
 
 /// Only a successful external launch is an event. It is not a sent message.
@@ -34,7 +34,9 @@ abstract final class CommunicationUris {
   /// Phone-derived fragments are rejected. The input is never rewritten.
   static String? savedSignalUsernameUrl(String value) {
     if (value != value.trim() ||
-        !RegExp(r'^https://signal\.me(?:/|#|\?)', caseSensitive: false).hasMatch(value)) return null;
+        !RegExp(r'^https://signal\.me(?:/|#|\?)', caseSensitive: false).hasMatch(value)) {
+      return null;
+    }
     final parsed = Uri.tryParse(value);
     if (parsed == null || parsed.scheme != 'https' || parsed.host != 'signal.me' ||
         parsed.userInfo.isNotEmpty || parsed.authority.toLowerCase() != 'signal.me' ||
@@ -61,7 +63,7 @@ abstract final class CommunicationUris {
     }
     final phone = activePrimary(contact, defaultCountryCode: defaultCountryCode);
     if (phone == null) return null;
-    final normalized = normalizePhoneNumber(phone.number, defaultCountryCode: defaultCountryCode);
+    final normalized = phone_normalizer.normalizePhoneNumber(phone.number, defaultCountryCode: defaultCountryCode);
     if (!RegExp(r'^\+[1-9][0-9]{7,14}$').hasMatch(normalized)) return null;
     return switch (channel) {
       CommunicationChannel.call => Uri(scheme: 'tel', path: normalized),
