@@ -162,6 +162,47 @@ void main() {
     expect(await File('$dbPath.staging').exists(), isFalse);
     // ignore: avoid_print
     print('PR10_TEST_PASS backup_controller_roundtrip');
+
+    for (final selection in <File>[exported, damaged]) {
+      await expectLater(
+        coordinator.stageEncryptedRestore(
+          selectedFile: selection,
+          passphrase: selection == exported ? 'wrong-password' : 'backup-password',
+        ),
+        throwsA(isA<BackupOperationException>()),
+      );
+      expect(await hasPendingRestore(dbPath), isFalse);
+      expect((await live.rawQuery('SELECT COUNT(*) AS c FROM entities')).single['c'], 4280);
+    }
+    await coordinator.stageEncryptedRestore(
+      selectedFile: exported, passphrase: 'backup-password',
+    );
+    expect(await hasPendingRestore(dbPath), isTrue);
+    await cancelPendingRestore(dbPath);
+    expect(await hasPendingRestore(dbPath), isFalse);
+    await coordinator.stageEncryptedRestore(
+      selectedFile: exported, passphrase: 'backup-password',
+    );
+    await live.delete('entities');
+    expect((await live.rawQuery('SELECT COUNT(*) AS c FROM entities')).single['c'], 0);
+    await live.close();
+    await recoverInterruptedRestore(dbPath);
+    await applyPendingRestore(dbPath, deviceKey: 'device-key', openWithPassphrase: opener);
+    live = await opener(dbPath, 'device-key');
+    expect((await live.rawQuery('SELECT COUNT(*) AS c FROM entities')).single['c'], 4280);
+    expect(await hasPendingRestore(dbPath), isFalse);
+    expect(await File('$dbPath.pre_restore.bak').exists(), isFalse);
+
+    await live.delete('entities', where: 'id = ?', whereArgs: <Object?>['entity-0']);
+    await live.close();
+    await File('$dbPath.pending_restore').writeAsBytes(List<int>.filled(4096, 0));
+    await applyPendingRestore(dbPath, deviceKey: 'device-key', openWithPassphrase: opener);
+    live = await opener(dbPath, 'device-key');
+    expect((await live.rawQuery('SELECT COUNT(*) AS c FROM entities')).single['c'], 4279);
+    expect(await File('$dbPath.pre_restore.bak').exists(), isFalse);
+    expect(await hasPendingRestore(dbPath), isFalse);
+    // ignore: avoid_print
+    print('PR10_TEST_PASS backup_staged_startup_restore');
   });
 
 }

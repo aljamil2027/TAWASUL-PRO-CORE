@@ -62,6 +62,76 @@ Future<void> recoverInterruptedRestore(String dbPath) async {
   }
 }
 
+/// Whether a verified restore is waiting for the next startup.
+Future<bool> hasPendingRestore(String dbPath) =>
+    File('$dbPath.pending_restore').exists();
+
+/// Cancels a staged restore without touching the active database.
+Future<void> cancelPendingRestore(String dbPath) async {
+  final pending = File('$dbPath.pending_restore');
+  if (await pending.exists()) await pending.delete();
+}
+
+/// Applies a staged restore at startup, before publishing any DB handle.
+/// Checkpoint the original first so its WAL contents survive rollback.
+Future<void> applyPendingRestore(
+  String dbPath, {
+  required String deviceKey,
+  PassphraseDatabaseOpener? openWithPassphrase,
+}) async {
+  final active = File(dbPath);
+  final pending = File('$dbPath.pending_restore');
+  final previous = File('$dbPath.pre_restore.bak');
+  if (!await pending.exists()) return;
+  if (await previous.exists()) {
+    throw const BackupOperationException('توجد استعادة سابقة تحتاج إلى المعالجة.');
+  }
+  final service = EncryptedBackupService(
+    sourcePath: dbPath,
+    passphrase: deviceKey,
+    openWithPassphrase: openWithPassphrase,
+  );
+  var movedPrevious = false;
+  var installed = false;
+  try {
+    if (await active.exists()) {
+      final old = await service.openWithPassphrase(dbPath, deviceKey);
+      try {
+        final rows = await old.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+        if (rows.isNotEmpty && rows.first['busy'] != 0) {
+          throw const BackupOperationException('تعذّر إيقاف الكتابة على قاعدة البيانات.');
+        }
+      } finally {
+        await old.close();
+      }
+      await active.rename(previous.path);
+      movedPrevious = true;
+    }
+    for (final suffix in <String>['-wal', '-shm']) {
+      final sidecar = File('$dbPath$suffix');
+      if (await sidecar.exists()) await sidecar.delete();
+    }
+    await pending.rename(dbPath);
+    installed = true;
+    if (!await service.canOpen(dbPath)) {
+      throw const BackupOperationException('تعذّر التحقق من النسخة المستعادة.');
+    }
+    if (movedPrevious) await previous.delete();
+  } catch (_) {
+    if (installed && await active.exists()) await active.delete();
+    for (final suffix in <String>['-wal', '-shm']) {
+      final sidecar = File('$dbPath$suffix');
+      if (await sidecar.exists() && movedPrevious) await sidecar.delete();
+    }
+    if (movedPrevious && await previous.exists()) {
+      await previous.rename(dbPath);
+      // The original database remains usable; startup can proceed with it.
+      return;
+    }
+    throw const BackupOperationException('تعذّر تطبيق النسخة المستعادة.');
+  }
+}
+
 /// Coordinates passphrase-protected backups and staged restores.
 /// Callers must quiesce all database users throughout a restore.
 class BackupCoordinator {
@@ -115,6 +185,56 @@ class BackupCoordinator {
         } catch (_) {
           // Cleanup is best effort; the staged file remains encrypted.
         }
+      }
+    }
+  }
+
+  /// Prepares a device-key-encrypted restore without touching the live store.
+  Future<void> stageEncryptedRestore({
+    required File selectedFile,
+    required String passphrase,
+  }) async {
+    final dbPath = service.sourcePath;
+    final pending = File('$dbPath.pending_restore');
+    final temporary = File('$dbPath.pending_restore.tmp');
+    VerifiedBackupCandidate? candidate;
+    var ownsTemporary = false;
+    try {
+      if (await pending.exists()) {
+        throw const BackupOperationException('توجد نسخة استعادة بانتظار التطبيق.');
+      }
+      candidate = await BackupCandidateVerifier(
+        stagingDirectory: pending.parent,
+        openWithPassphrase: service.openWithPassphrase,
+      ).verify(selectedFile: selectedFile, passphrase: passphrase);
+      await temporary.create(exclusive: true);
+      ownsTemporary = true;
+      await File(candidate.path).copy(temporary.path);
+      await (rekey ?? _rekey)(temporary.path, passphrase, service.passphrase);
+      if (!await service.canOpen(temporary.path)) {
+        throw const BackupOperationException('تعذّر التحقق من النسخة المستعادة.');
+      }
+      if (await pending.exists()) {
+        throw const BackupOperationException('توجد نسخة استعادة بانتظار التطبيق.');
+      }
+      await temporary.rename(pending.path);
+      ownsTemporary = false;
+    } on InvalidBackupCandidate {
+      throw const BackupOperationException(InvalidBackupCandidate.message);
+    } on BackupOperationException {
+      rethrow;
+    } catch (_) {
+      throw const BackupOperationException('تعذّر تجهيز النسخة المستعادة.');
+    } finally {
+      if (candidate != null) {
+        try {
+          await candidate.dispose();
+        } catch (_) {}
+      }
+      if (ownsTemporary && await temporary.exists()) {
+        try {
+          await temporary.delete();
+        } catch (_) {}
       }
     }
   }

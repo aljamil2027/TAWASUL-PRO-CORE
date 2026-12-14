@@ -50,6 +50,9 @@ class EncryptedDatabase {
       await recoverInterruptedRestore(filePath);
     }
     final key = await _keyStore.loadOrCreate(databasePath: filePath);
+    if (shouldRecoverInterruptedRestore(filePath)) {
+      await applyPendingRestore(filePath, deviceKey: key);
+    }
 
     _database = await sqlcipher.openDatabase(
       filePath,
