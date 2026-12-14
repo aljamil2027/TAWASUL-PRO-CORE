@@ -16,11 +16,13 @@ class SettingsPage extends ConsumerWidget {
   final bool encryptedHeader;
   final ValueChanged<Locale> onLanguageChanged;
   final BackupExporter? backupExporter;
+  final BackupRestoreActions? restoreActions;
 
   const SettingsPage({
     required this.encryptedHeader,
     required this.onLanguageChanged,
     this.backupExporter,
+    this.restoreActions,
     super.key,
   });
 
@@ -194,7 +196,7 @@ class SettingsPage extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 12),
-          SettingsBackupSection(exportBackup: backupExporter),
+          SettingsBackupSection(exportBackup: backupExporter, restoreActions: restoreActions),
           const SizedBox(height: 12),
           Text(
             tr(context, 'تواصل برو — الإصدار 0.3.1', 'TAWASUL PRO — version 0.3.1'),
