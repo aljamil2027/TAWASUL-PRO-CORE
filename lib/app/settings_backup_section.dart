@@ -136,9 +136,11 @@ class _SettingsBackupSectionState extends ConsumerState<SettingsBackupSection> {
     } on BackupOperationException catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تعذّر تجهيز النسخة المستعادة.')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذّر تجهيز النسخة المستعادة.')),
+        );
+      }
     } finally {
       if (mounted && _busy) setState(() => _busy = false);
     }
@@ -160,9 +162,11 @@ class _SettingsBackupSectionState extends ConsumerState<SettingsBackupSection> {
         const SnackBar(content: Text('تم إلغاء الاستعادة المعلّقة.')),
       );
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تعذّر إلغاء الاستعادة المعلّقة.')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذّر إلغاء الاستعادة المعلّقة.')),
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }

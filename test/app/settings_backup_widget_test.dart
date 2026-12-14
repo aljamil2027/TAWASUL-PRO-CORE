@@ -5,8 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tawasul_pro/app/settings_backup_section.dart';
 import 'package:tawasul_pro/app/settings_page.dart';
-import 'package:tawasul_pro/core/backup/backup_coordinator.dart';
 import 'package:tawasul_pro/core/app_providers.dart';
+import 'package:tawasul_pro/core/backup/backup_coordinator.dart';
 
 void main() {
   testWidgets('backup creation shows Arabic passphrase validation', (tester) async {
