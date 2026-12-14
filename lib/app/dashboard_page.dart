@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app_providers.dart';
+import '../core/theme/app_tokens.dart';
 import '../core/ui/app_copy.dart';
 import '../core/ui/contact_initial.dart';
 import '../features/contacts/domain/contact.dart';
@@ -19,14 +20,18 @@ class DashboardPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final count = ref.watch(dashboardContactCountProvider);
+    final decisions = ref.watch(dashboardDecisionCountsProvider);
     final recent = ref.watch(dashboardRecentContactsProvider);
     return Scaffold(
       appBar: AppBar(
+        backgroundColor: AppTokens.primary,
+        foregroundColor: Colors.white,
         title: Text(tr(context, 'لوحة التحكم', 'Dashboard')),
       ),
       body: RefreshIndicator(
         onRefresh: () async {
           ref.invalidate(dashboardContactCountProvider);
+          ref.invalidate(dashboardDecisionCountsProvider);
           ref.invalidate(dashboardRecentContactsProvider);
           await Future.wait<Object>(<Future<Object>>[
             ref.read(dashboardContactCountProvider.future),
@@ -59,6 +64,19 @@ class DashboardPage extends ConsumerWidget {
               loading: () => const _SummaryCard.loading(),
               error: (error, _) => _SummaryCard.error(error: error),
               data: (value) => _SummaryCard(count: value),
+            ),
+            const SizedBox(height: 16),
+            const _SectionHeader(title: 'يحتاج قرارك'),
+            const SizedBox(height: 8),
+            decisions.when(
+              loading: () => const Card(child: LinearProgressIndicator()),
+              error: (error, _) => _InlineError(error: error),
+              data: (value) => Card(child: Column(children: <Widget>[
+                ListTile(title: const Text('تكرارات للمراجعة'), trailing: Text('${value.duplicates}')),
+                ListTile(title: const Text('أرقام للمراجعة'), trailing: Text('${value.triage}')),
+                ListTile(title: const Text('غير مصنف'), trailing: Text('${value.uncategorized}')),
+                ListTile(title: const Text('بدون رقم'), trailing: Text('${value.noPhone}')),
+              ])),
             ),
             const SizedBox(height: 16),
             _SectionHeader(title: tr(context, 'اختصارات أساسية', 'Essential shortcuts')),

@@ -121,18 +121,7 @@ class SettingsPage extends ConsumerWidget {
                     countryCode.maybeWhen(data: (value) => value, orElse: () => '+967'),
                   ),
                 ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.lock_outline),
-                  title: Text(tr(context, 'قفل التطبيق', 'App lock')),
-                  subtitle: Text(
-                    tr(
-                      context,
-                      'القفل التلقائي والبصمة جزء من طبقة الحماية القادمة.',
-                      'Auto-lock and biometrics are part of the upcoming protection layer.',
-                    ),
-                  ),
-                ),
+
               ],
             ),
           ),
@@ -208,7 +197,7 @@ class SettingsPage extends ConsumerWidget {
               subtitle: Text(
                 tr(
                   context,
-                  'ستستخدم نسخاً مشفرة قابلة للتحقق، وليست ملفات SQLite مكشوفة.',
+                  'نسخ مشفرة قابلة للتحقق، وليست ملفات قاعدة بيانات مكشوفة.',
                   'Uses verifiable encrypted backups, never exposed SQLite files.',
                 ),
               ),
@@ -264,6 +253,7 @@ class SettingsPage extends ConsumerWidget {
       ref.invalidate(contactsRepositoryProvider);
       ref.invalidate(contactsProvider);
       ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardDecisionCountsProvider);
       ref.invalidate(dashboardRecentContactsProvider);
     } catch (_) {
       if (context.mounted) {

@@ -97,6 +97,9 @@ class _Repository implements ImportRepository {
   }
 
   @override
+  Future<Set<String>> pendingServiceCandidateIds(String id) async => <String>{};
+
+  @override
   Future<ImportJobRecord?> findJob(String id) async => null;
 
   @override
@@ -110,7 +113,11 @@ class _PreparedRepository extends _Repository {
   final finished = Completer<void>();
   ImportJobRecord? saved;
 
-  _PreparedRepository(super.calls, this.prepared, this.jobId);
+  final Set<String> serviceIds;
+  _PreparedRepository(super.calls, this.prepared, this.jobId, {this.serviceIds = const <String>{}});
+
+  @override
+  Future<Set<String>> pendingServiceCandidateIds(String id) async => serviceIds;
 
   @override
   Future<ImportAnalysis> prepare(ImportAnalysis analysis, List<ExistingEntityForDuplicate> existing) async => prepared;
@@ -245,6 +252,7 @@ void main() {
     late ImportAnalysis parsed;
     late ImportAnalysis prepared;
     late String jobId;
+    late Set<String> serviceIds;
     // Parse real bytes outside testWidgets. The controlled worker only delivers
     // that result; no isolate or filesystem work runs on the fake clock.
     setUpAll(() async {
@@ -271,20 +279,23 @@ void main() {
           sourceLabel: 'جهات الاتصال.vcf', bytes: utf8.encode(vcf.toString()), existing: existing);
       prepared = await sql.prepare(parsed, existing);
       jobId = await sql.createPreviewJob(prepared);
+      serviceIds = await sql.pendingServiceCandidateIds(jobId);
+      expect(serviceIds, hasLength(14));
     });
     tearDownAll(() => db.close());
 
     testWidgets('one tap persists exactly the displayed 4333-row plan', (tester) async {
       final calls = <String>[];
       final worker = _ControlledWorker(calls);
-      final bridge = _PreparedRepository(calls, prepared, jobId);
+      final bridge = _PreparedRepository(calls, prepared, jobId, serviceIds: serviceIds);
       await _pumpPage(tester, repository: bridge, channel: _ContactsChannel(calls), workerFactory: () => worker);
       await _beginDeviceImport(tester);
       worker.completion.complete(parsed);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
       const summary = 'جديد 4280 • تخطي 53 • دمج 0 • استبدال 0 • معلّم 387';
-      expect(find.text(summary), findsNWidgets(2));
+      expect(find.text(summary), findsOneWidget);
+      expect(find.text('جديد 4280 • تخطي 39 • للمراجعة 14'), findsOneWidget);
       expect(find.text('جديد 3907'), findsNothing);
       expect(find.text('غير مكتمل 373'), findsNothing);
       expect(find.text('غير مكتمل 26'), findsWidgets);
@@ -523,8 +534,10 @@ void main() {
       expect(find.text('اعتماد الاستيراد'), findsOneWidget);
       expect(find.text('أكمل القرارات'), findsNothing);
       expect(find.text('قرار المستخدم مطلوب'), findsNothing);
-      expect(find.widgetWithText(LtrText, '\u2066\u2068جهات الاتصال\u2069\u200e.vcf\u2069'), findsOneWidget);
-      expect(tester.widget<Text>(find.text('\u2066\u2068جهات الاتصال\u2069\u200e.vcf\u2069')).textDirection, TextDirection.ltr);
+      expect(find.byType(LtrFilename), findsOneWidget);
+      expect(find.text('جهات الاتصال'), findsOneWidget);
+      expect(tester.widget<Text>(find.text('.vcf')).textDirection, TextDirection.ltr);
+      expect(tester.getTopLeft(find.text('.vcf')).dx, greaterThanOrEqualTo(tester.getTopRight(find.text('جهات الاتصال')).dx));
       await tester.tap(button);
       await tester.pumpAndSettle();
       expect(repository.committedAnalysis, isNotNull);

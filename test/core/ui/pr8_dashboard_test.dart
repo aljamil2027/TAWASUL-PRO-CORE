@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tawasul_pro/app/dashboard_page.dart';
 import 'package:tawasul_pro/core/app_providers.dart';
+import 'package:tawasul_pro/core/dashboard/dashboard_decision_counts.dart';
 import 'package:tawasul_pro/features/contacts/domain/contact.dart';
 
 void main() {
@@ -10,7 +11,8 @@ void main() {
     var count = 0;
     var hydratedReads = 0;
     final container = ProviderContainer(overrides: [
-      dashboardContactCountProvider.overrideWith((ref) async => count),
+      dashboardDecisionCountsProvider.overrideWith((ref) async => const DashboardDecisionCounts(duplicates: 1, triage: 2, uncategorized: 3, noPhone: 4)),
+            dashboardContactCountProvider.overrideWith((ref) async => count),
       dashboardRecentContactsProvider.overrideWith((ref) async => const <Contact>[]),
       contactsProvider('').overrideWith((ref) async {
         hydratedReads++;

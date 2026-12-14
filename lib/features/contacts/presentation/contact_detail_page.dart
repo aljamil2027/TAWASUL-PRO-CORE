@@ -382,6 +382,7 @@ class _DetailsTab extends ConsumerWidget {
       ref.invalidate(contactDetailProvider(contact.id));
       ref.invalidate(contactsProvider(''));
       ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardDecisionCountsProvider);
       ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
       ref.invalidate(timelineForEntityProvider(contact.id));
@@ -520,6 +521,7 @@ class _DetailsTab extends ConsumerWidget {
       ref.invalidate(contactDetailProvider(contact.id));
       ref.invalidate(contactsProvider(''));
       ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardDecisionCountsProvider);
       ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
     } catch (_) {
@@ -540,6 +542,7 @@ class _DetailsTab extends ConsumerWidget {
       ref.invalidate(contactDetailProvider(contact.id));
       ref.invalidate(contactsProvider(''));
       ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardDecisionCountsProvider);
       ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
     } catch (_) {
@@ -642,6 +645,7 @@ class _DetailsTab extends ConsumerWidget {
       ref.invalidate(contactDetailProvider(contact.id));
       ref.invalidate(contactsProvider(''));
       ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardDecisionCountsProvider);
       ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
       ref.invalidate(timelineForEntityProvider(contact.id));

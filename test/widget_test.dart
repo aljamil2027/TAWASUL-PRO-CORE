@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tawasul_pro/app/settings_page.dart';
 import 'package:tawasul_pro/core/app_providers.dart';
+import 'package:tawasul_pro/core/dashboard/dashboard_decision_counts.dart';
 import 'package:tawasul_pro/features/contacts/domain/contact.dart';
 import 'package:tawasul_pro/features/contacts/presentation/contact_detail_page.dart';
 import 'package:tawasul_pro/features/contacts/presentation/contact_form_page.dart';
@@ -24,6 +25,7 @@ void main() {
             startupProvider.overrideWith((ref) async => snapshot),
             defaultCountryCodeProvider.overrideWith((ref) async => '+967'),
             contactsProvider('').overrideWith((ref) async => const []),
+            dashboardDecisionCountsProvider.overrideWith((ref) async => const DashboardDecisionCounts(duplicates: 0, triage: 0, uncategorized: 0, noPhone: 0)),
             dashboardContactCountProvider.overrideWith((ref) async => 0),
             dashboardRecentContactsProvider.overrideWith((ref) async => const []),
             archivedContactsProvider.overrideWith((ref) async => const []),
@@ -57,6 +59,7 @@ void main() {
             }),
             defaultCountryCodeProvider.overrideWith((ref) async => '+967'),
             contactsProvider('').overrideWith((ref) async => const []),
+            dashboardDecisionCountsProvider.overrideWith((ref) async => const DashboardDecisionCounts(duplicates: 0, triage: 0, uncategorized: 0, noPhone: 0)),
             dashboardContactCountProvider.overrideWith((ref) async => 0),
             dashboardRecentContactsProvider.overrideWith((ref) async => const []),
             archivedContactsProvider.overrideWith((ref) async => const []),
@@ -98,7 +101,8 @@ void main() {
           startupProvider.overrideWith((ref) async => snapshot),
           defaultCountryCodeProvider.overrideWith((ref) async => '+967'),
           contactsProvider('').overrideWith((ref) async => <Contact>[contact]),
-          dashboardContactCountProvider.overrideWith((ref) async => 1),
+          dashboardDecisionCountsProvider.overrideWith((ref) async => const DashboardDecisionCounts(duplicates: 0, triage: 0, uncategorized: 0, noPhone: 0)),
+            dashboardContactCountProvider.overrideWith((ref) async => 1),
           dashboardRecentContactsProvider.overrideWith((ref) async => <Contact>[contact]),
           archivedContactsProvider.overrideWith((ref) async => const []),
           tagsProvider.overrideWith((ref) async => const []),

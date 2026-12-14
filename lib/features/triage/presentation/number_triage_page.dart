@@ -41,6 +41,7 @@ class _NumberTriagePageState extends ConsumerState<NumberTriagePage> {
       if (!mounted) return;
       _selectedIds.remove(item.id);
       ref.invalidate(triageItemsProvider);
+      ref.invalidate(dashboardDecisionCountsProvider);
     } catch (_) {
       if (mounted) setState(() => _message = 'تعذّر حفظ قرار الخدمة.');
     } finally {
@@ -72,6 +73,7 @@ class _NumberTriagePageState extends ConsumerState<NumberTriagePage> {
         _message = 'تمت ترقية الرقم إلى جهة اتصال نشطة.';
       });
       ref.invalidate(triageItemsProvider(_filter));
+      ref.invalidate(dashboardDecisionCountsProvider);
     } catch (_) {
       if (!mounted) {
         return;
@@ -131,6 +133,7 @@ class _NumberTriagePageState extends ConsumerState<NumberTriagePage> {
         _message = 'تم ربط الرقم بالشخص المحدد مع حفظ سجل الملكية والهوية.';
       });
       ref.invalidate(triageItemsProvider(_filter));
+      ref.invalidate(dashboardDecisionCountsProvider);
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -180,6 +183,7 @@ class _NumberTriagePageState extends ConsumerState<NumberTriagePage> {
         _message = 'تم حذف $count من الأرقام غير الصالحة.';
       });
       ref.invalidate(triageItemsProvider(_filter));
+      ref.invalidate(dashboardDecisionCountsProvider);
     } catch (_) {
       if (!mounted) {
         return;

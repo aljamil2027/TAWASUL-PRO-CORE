@@ -265,9 +265,11 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
     ref.invalidate(workshopContactsProvider(_filter));
     ref.invalidate(classificationScanProvider);
     ref.invalidate(categoryCountsProvider);
+    ref.invalidate(dashboardDecisionCountsProvider);
     ref.invalidate(tagsProvider);
     ref.invalidate(contactsProvider(''));
     ref.invalidate(dashboardContactCountProvider);
+    ref.invalidate(dashboardDecisionCountsProvider);
     ref.invalidate(dashboardRecentContactsProvider);
     ref.invalidate(recentClassificationHistoryProvider);
   }
@@ -614,6 +616,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
             if (context.mounted) Navigator.pop(context);
             ref.invalidate(tagsProvider);
             ref.invalidate(categoryCountsProvider);
+            ref.invalidate(dashboardDecisionCountsProvider);
           }, child: const Text('إضافة')),
           Flexible(child: ListView(shrinkWrap: true, children: tags.map((tag) => ListTile(
             title: Text(tag.name),
@@ -633,6 +636,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
                 }
                 ref.invalidate(tagsProvider);
                 ref.invalidate(categoryCountsProvider);
+                ref.invalidate(dashboardDecisionCountsProvider);
                 ref.invalidate(workshopContactsProvider(_filter));
               },
               itemBuilder: (_) => const <PopupMenuEntry<String>>[

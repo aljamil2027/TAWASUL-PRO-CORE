@@ -13,6 +13,7 @@ import '../features/triage/data/number_triage_repository.dart';
 import '../features/triage/data/phone_sorting_repository.dart';
 import '../features/triage/domain/phone_sorting_models.dart';
 import '../features/triage/domain/triage_models.dart';
+import 'dashboard/dashboard_decision_counts.dart';
 import 'identity/identity_models.dart';
 import 'settings/app_settings_repository.dart';
 import 'storage/encrypted_database.dart';
@@ -175,6 +176,11 @@ final pendingDuplicateCountProvider = FutureProvider.autoDispose<int>((ref) asyn
 });
 
 /// Dashboard queries intentionally avoid hydrating phone, tag and profile rows.
+final dashboardDecisionCountsProvider = FutureProvider.autoDispose<DashboardDecisionCounts>((ref) async {
+  final db = await ref.watch(encryptedDatabaseProvider.future);
+  return readDashboardDecisionCounts(db.database);
+});
+
 final dashboardContactCountProvider = FutureProvider.autoDispose<int>((ref) async {
   final repository = await ref.watch(contactsRepositoryProvider.future);
   return repository.count();

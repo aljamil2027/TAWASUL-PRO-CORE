@@ -65,6 +65,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
     if (saved == true && mounted) {
       ref.invalidate(contactsProvider);
       ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardDecisionCountsProvider);
       ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
       ref.invalidate(timelineEventsProvider);
@@ -81,6 +82,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
     if (mounted) {
       ref.invalidate(contactsProvider);
       ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardDecisionCountsProvider);
       ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
       ref.invalidate(timelineEventsProvider);
@@ -96,6 +98,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
     }
     ref.invalidate(contactsProvider);
     ref.invalidate(dashboardContactCountProvider);
+    ref.invalidate(dashboardDecisionCountsProvider);
     ref.invalidate(dashboardRecentContactsProvider);
     ref.invalidate(archivedContactsProvider);
     ref.invalidate(timelineEventsProvider);
@@ -142,6 +145,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
               if (mounted) {
                 ref.invalidate(contactsProvider);
                 ref.invalidate(dashboardContactCountProvider);
+                ref.invalidate(dashboardDecisionCountsProvider);
                 ref.invalidate(dashboardRecentContactsProvider);
                 ref.invalidate(archivedContactsProvider);
                 ref.invalidate(timelineEventsProvider);
@@ -217,6 +221,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
               error: (error, _) => _ErrorState(error: error, onRetry: () {
                 ref.invalidate(contactsProvider);
                 ref.invalidate(dashboardContactCountProvider);
+                ref.invalidate(dashboardDecisionCountsProvider);
                 ref.invalidate(dashboardRecentContactsProvider);
                 ref.invalidate(archivedContactsProvider);
               }),

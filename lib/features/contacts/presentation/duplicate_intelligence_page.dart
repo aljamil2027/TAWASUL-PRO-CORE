@@ -47,6 +47,7 @@ class _DuplicateIntelligencePageState extends ConsumerState<DuplicateIntelligenc
       ref.invalidate(duplicateReviewSnapshotProvider);
       ref.invalidate(contactsProvider);
       ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardDecisionCountsProvider);
       ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
       ref.invalidate(timelineEventsProvider);
@@ -90,6 +91,7 @@ class _DuplicateIntelligencePageState extends ConsumerState<DuplicateIntelligenc
       ref.invalidate(duplicateReviewSnapshotProvider);
       ref.invalidate(contactsProvider);
       ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardDecisionCountsProvider);
       ref.invalidate(dashboardRecentContactsProvider);
       setState(() {});
     } catch (_) {
