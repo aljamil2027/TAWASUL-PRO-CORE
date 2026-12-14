@@ -262,6 +262,12 @@ jobs:
           if not log.exists():
               raise SystemExit(0)
           lines = log.read_text(errors='replace').splitlines()
+          for index, line in enumerate(lines):
+              if 'EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK' not in line:
+                  continue
+              block = lines[index:index + 45]
+              text = '\n'.join(block).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print(f'::error file=test/widget_test.dart,line=1,title=Full Flutter test exception::{text}')
           reported = 0
           for index, line in enumerate(lines):
               if '[E]' not in line:
