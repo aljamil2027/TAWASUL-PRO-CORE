@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:tawasul_pro/core/app_providers.dart';
 import 'package:tawasul_pro/core/identity/identity_models.dart';
 import 'package:tawasul_pro/core/ui/app_copy.dart';
+import 'package:tawasul_pro/core/ui/ltr_text.dart';
 import 'package:tawasul_pro/features/classification/data/classification_repository.dart';
 import 'package:tawasul_pro/features/classification/domain/classification_models.dart';
 import 'package:tawasul_pro/features/classification/domain/classification_rule_engine.dart';
@@ -258,7 +259,7 @@ void main() {
     // ignore: avoid_print
     print('BULK_WIDGET_TEST start');
     final repository = _FakeClassificationRepository(<WorkshopContact>[
-      const WorkshopContact(id: 'bulk-a', displayName: 'ألف', primaryPhone: '', normalizedE164: '', operatorPrefix: '', tagNames: <String>[], importBatchId: ''),
+      const WorkshopContact(id: 'bulk-a', displayName: '+201118847953', primaryPhone: '', normalizedE164: '', operatorPrefix: '', tagNames: <String>[], importBatchId: ''),
       const WorkshopContact(id: 'bulk-b', displayName: 'باء', primaryPhone: '', normalizedE164: '', operatorPrefix: '', tagNames: <String>[], importBatchId: ''),
     ]);
     await tester.pumpWidget(ProviderScope(
@@ -289,6 +290,13 @@ void main() {
     await tester.pumpAndSettle();
     // ignore: avoid_print
     print('BULK_WIDGET_TEST settled_initial');
+    final phoneName = find.descendant(
+      of: find.byKey(const ValueKey<String>('workshop-contact-bulk-a')),
+      matching: find.text('+201118847953'),
+    );
+    expect(phoneName, findsOneWidget);
+    expect(tester.widget<Text>(phoneName).textDirection, TextDirection.ltr);
+    expect(find.ancestor(of: phoneName, matching: find.byType(LtrText)), findsOneWidget);
     final selectAll = find.byKey(const ValueKey<String>('select-all-matching'));
     await tester.ensureVisible(selectAll);
     await tester.tap(selectAll);

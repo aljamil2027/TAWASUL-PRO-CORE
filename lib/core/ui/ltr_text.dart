@@ -67,7 +67,7 @@ class LtrFilename extends StatelessWidget {
     final extension = hasExtension ? clean.substring(dot) : '';
     return Directionality(
       textDirection: TextDirection.ltr,
-      child: Row(mainAxisSize: MainAxisSize.min, children: <Widget>[
+      child: Row(textDirection: TextDirection.ltr, mainAxisSize: MainAxisSize.min, children: <Widget>[
         Flexible(child: Text(stem, style: style, maxLines: 1, overflow: overflow ?? TextOverflow.ellipsis)),
         if (extension.isNotEmpty) Text(extension, textDirection: TextDirection.ltr, style: style, maxLines: 1),
       ]),

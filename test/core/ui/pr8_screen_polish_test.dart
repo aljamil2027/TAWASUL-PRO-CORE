@@ -73,6 +73,10 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: Directionality(textDirection: TextDirection.rtl,
       child: Scaffold(body: Center(child: LtrFilename('جهات الاتصال.vcf'))))));
     await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.widget<Row>(find.descendant(of: find.byType(LtrFilename), matching: find.byType(Row))).textDirection,
+      TextDirection.ltr);
+    expect(tester.getTopLeft(find.text('.vcf')).dx,
+      greaterThan(tester.getTopLeft(find.text('جهات الاتصال')).dx));
     expect(tester.getTopLeft(find.text('.vcf')).dx,
       greaterThanOrEqualTo(tester.getTopRight(find.text('جهات الاتصال')).dx));
     expect(tester.takeException(), isNull);

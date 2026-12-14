@@ -504,6 +504,8 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
                   separatorBuilder: (_, _) => const SizedBox(height: 4),
                   itemBuilder: (context, index) {
                     final contact = items[index];
+                    final isPhoneName = RegExp(r'^[\s+()\-0-9٠-٩۰-۹]+$').hasMatch(contact.displayName) &&
+                        RegExp(r'[0-9٠-٩۰-۹]').hasMatch(contact.displayName);
                     return Card(child: CheckboxListTile(
                       key: ValueKey<String>('workshop-contact-${contact.id}'),
                       value: _allMatchingSelected || _selectedIds.contains(contact.id),
@@ -511,7 +513,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
                         _expanded = null;
                         if (selected == true) { _selectedIds.add(contact.id); } else { _selectedIds.remove(contact.id); }
                       }),
-                      title: Text(contact.displayName),
+                      title: isPhoneName ? LtrText(contact.displayName) : Text(contact.displayName),
                       subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
                         Align(alignment: Alignment.centerLeft, child: LtrText(contact.primaryPhone)),
                         Text(contact.isUncategorized ? 'بدون تصنيف' : 'التصنيفات: ${contact.tagNames.join('، ')}'),
