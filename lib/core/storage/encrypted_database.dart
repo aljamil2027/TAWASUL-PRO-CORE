@@ -46,7 +46,9 @@ class EncryptedDatabase {
 
     final directory = await sqlcipher.getDatabasesPath();
     final filePath = path.join(directory, fileName);
-    await recoverInterruptedRestore(filePath);
+    if (shouldRecoverInterruptedRestore(filePath)) {
+      await recoverInterruptedRestore(filePath);
+    }
     final key = await _keyStore.loadOrCreate(databasePath: filePath);
 
     _database = await sqlcipher.openDatabase(

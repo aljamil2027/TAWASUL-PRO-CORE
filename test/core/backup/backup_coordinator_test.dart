@@ -127,7 +127,12 @@ void main() {
     Future<void> close() async {
       if (live.isOpen) await live.close();
     }
-    Future<void> reopen() async { live = await opener(dbPath, 'device-key'); }
+    Future<void> reopen() async {
+      if (shouldRecoverInterruptedRestore(dbPath)) {
+        await recoverInterruptedRestore(dbPath);
+      }
+      live = await opener(dbPath, 'device-key');
+    }
     final damaged = File(path.join(directory.path, 'damaged.sqlite'));
     await damaged.writeAsBytes(List<int>.filled(4096, 0));
     for (final selection in <File>[exported, damaged]) {

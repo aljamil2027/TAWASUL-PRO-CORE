@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,6 +29,13 @@ class BackupOperationException implements Exception {
   @override
   String toString() => message;
 }
+
+final Object _restoreReopenZoneKey = Object();
+
+/// Recovery must not run inside the coordinator's verified reopen: its
+/// rollback file is intentionally retained until reopening succeeds.
+bool shouldRecoverInterruptedRestore(String dbPath) =>
+    Zone.current[_restoreReopenZoneKey] != dbPath;
 
 /// Recovers an interrupted first rename without discarding unverified data.
 /// This must run before SQLite opens the active path.
@@ -161,7 +169,10 @@ class BackupCoordinator {
       }
       await staging.rename(dbPath);
       installed = true;
-      await reopenActiveDatabase();
+      await runZoned(
+        reopenActiveDatabase,
+        zoneValues: <Object, Object>{_restoreReopenZoneKey: dbPath},
+      );
       closed = false;
       await previous.delete();
       movedPrevious = false;
