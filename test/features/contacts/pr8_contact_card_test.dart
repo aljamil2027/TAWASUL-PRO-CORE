@@ -30,7 +30,6 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(360, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final semantics = tester.ensureSemantics();
-    addTearDown(semantics.dispose);
     for (final brightness in Brightness.values) {
       for (final channel in CommunicationChannel.values) {
         expect(_contrast(channelGlyphColor(brightness), channelCircleColor(channel, brightness)), greaterThanOrEqualTo(3));
@@ -92,6 +91,7 @@ void main() {
     expect(tester.takeException(), isNull);
     // ignore: avoid_print
     print('PR8_TEST_PASS contact_card_and_a11y');
+    semantics.dispose();
   });
 
   testWidgets('long press starts workshop with the contact selected', (tester) async {
