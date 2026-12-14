@@ -206,6 +206,11 @@ jobs:
           test_log = Path('/tmp/flutter-test.log')
           analyze_log = Path('/tmp/analyze.log')
           tests = test_log.read_text(errors='replace').splitlines() if test_log.exists() else []
+          for index, line in enumerate(tests):
+              if '[E]' in line or 'EXCEPTION CAUGHT BY FLUTTER TEST' in line:
+                  snippet = '\n'.join(tests[max(0, index-3):index+45])
+                  escaped = snippet.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                  print(f'::notice title=Flutter failure context::{escaped}')
           analyze = analyze_log.read_text(errors='replace').splitlines() if analyze_log.exists() else []
           evidence = []
           missing = []
