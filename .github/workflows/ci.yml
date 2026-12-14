@@ -66,6 +66,32 @@ jobs:
           retention-days: 2
           if-no-files-found: ignore
 
+      - name: Verify Android channel visibility and bootstrap idempotence
+        run: |
+          set -euo pipefail
+          cp android/app/src/main/AndroidManifest.xml /tmp/pr8-manifest.xml
+          ./tool/bootstrap_android.sh
+          cmp /tmp/pr8-manifest.xml android/app/src/main/AndroidManifest.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse('android/app/src/main/AndroidManifest.xml').getroot()
+          android = '{http://schemas.android.com/apk/res/android}'
+          queries = root.find('queries')
+          assert queries is not None
+          names = [item.get(android + 'name') for item in queries.findall('package')]
+          for name in ('com.whatsapp', 'com.whatsapp.w4b', 'org.telegram.messenger', 'org.thoughtcrime.securesms'):
+              assert names.count(name) == 1, name
+          intents = queries.findall('intent')
+          for action, scheme in (('DIAL', 'tel'), ('SENDTO', 'smsto')):
+              matching = [item for item in intents if any(
+                  a.get(android + 'name') == 'android.intent.action.' + action for a in item.findall('action'))
+                  and any(d.get(android + 'scheme') == scheme for d in item.findall('data'))]
+              assert len(matching) == 1, (action, scheme)
+          permissions = [p.get(android + 'name') for p in root.findall('uses-permission')]
+          assert 'android.permission.CALL_PHONE' not in permissions
+          assert 'android.permission.SEND_SMS' not in permissions
+          PY
+
       - name: Resolve packages
         run: |
           set +e
@@ -213,6 +239,14 @@ jobs:
           }
           for label in ('exact_identity', 'recovery', 'prefix', 'quiet_lists', 'arabic', 'layout'):
               required['PR7 ' + label] = 'PR7_TEST_PASS ' + label
+          required['PR8 performance'] = r'PR8_HOME_PERF contacts=4280 count_ms=[0-9]+ recent_ms=[0-9]+ contacts_list_ms=[0-9]+ hydrated_rows=[0-9]+'
+          required['PR8 performance test'] = r'PR8_TEST_PASS perf_home_and_list'
+          required['PR8 channel URI and logging'] = r'PR8_TEST_PASS channels_uri_and_logging'
+          required['PR8 contact card accessibility'] = r'PR8_TEST_PASS contact_card_and_a11y'
+          required['PR8 dashboard refresh'] = r'PR8_TEST_PASS dashboard_refresh_without_hydration'
+          required['PR8 screen polish and carryover'] = r'PR8_TEST_PASS screen_polish_and_carryover'
+          for label in ('tokens_contrast', 'trust_and_categories', 'avatar_and_western_digits'):
+              required['PR8 ' + label] = 'PR8_TEST_PASS ' + label
           required['PR7 clean install'] = 'PR7_CLEAN_INSTALL_IMPORT created=4280 triage=14 skipped=53 sourceRows=4333 invariant=true'
           required['PR7 recovery invariant'] = 'PR7_RECOVERY_REIMPORT created=373 triage=14 skipped=3946 sourceRows=4333 invariant=true'
           for label, pattern in required.items():
@@ -258,6 +292,12 @@ jobs:
           if not log.exists():
               raise SystemExit(0)
           lines = log.read_text(errors='replace').splitlines()
+          for index, line in enumerate(lines):
+              if 'EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK' not in line:
+                  continue
+              block = lines[index:index + 45]
+              text = '\n'.join(block).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print(f'::error file=test/widget_test.dart,line=1,title=Full Flutter test exception::{text}')
           reported = 0
           for index, line in enumerate(lines):
               if '[E]' not in line:

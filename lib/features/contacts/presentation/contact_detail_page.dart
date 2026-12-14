@@ -2,13 +2,14 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/app_providers.dart';
 import '../../../core/identity/identity_models.dart';
-import '../../../core/phone/phone_number_normalizer.dart';
 import '../../../core/ui/app_copy.dart';
+import '../../../core/ui/contact_initial.dart';
 import '../../../core/ui/ltr_text.dart';
+import '../data/communication_launcher.dart';
+import '../domain/communication_channels.dart';
 import '../domain/contact.dart';
 
 class ContactDetailPage extends ConsumerWidget {
@@ -56,77 +57,39 @@ class ContactDetailPage extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     Contact contact,
-    String channel,
+    CommunicationChannel channel,
   ) async {
-    final phone = _firstActivePhone(contact.phones);
-    if (phone == null) {
-      return;
-    }
-    final digits = phoneDigitsForWhatsApp(phone.normalizedNumber);
-    final channelLabel = _channelLabel(context, channel);
-    final communicationTitle = '${tr(context, 'تواصل عبر', 'Contact via')} $channelLabel';
-    final uri = switch (channel) {
-      'call' => Uri(scheme: 'tel', path: phone.normalizedNumber),
-      'whatsapp' => Uri.parse('https://wa.me/$digits'),
-      _ => Uri(scheme: 'sms', path: phone.normalizedNumber),
-    };
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(tr(context, 'فتح قناة التواصل؟', 'Open communication channel?')),
-        content: Text(
-          tr(
-            context,
-            'سيتم فتح تطبيق $channelLabel فقط، ولن يتم إرسال أي شيء تلقائياً.',
-            'Only $channelLabel will open. Nothing will be sent automatically.',
-          ),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(tr(context, 'إلغاء', 'Cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(tr(context, 'فتح', 'Open')),
-          ),
-        ],
-      ),
+    final country = await ref.read(defaultCountryCodeProvider.future);
+    final repository = await ref.read(contactsRepositoryProvider.future);
+    final launcher = CommunicationLauncher(
+      bridge: ref.read(communicationBridgeProvider), repository: repository,
     );
-    if (confirmed != true || !context.mounted) {
-      return;
+    final result = await launcher.launch(channel, contact, defaultCountryCode: country);
+    if (!context.mounted) return;
+    switch (result) {
+      case ChannelLaunchResult.opened:
+        ref.invalidate(timelineEventsProvider);
+        ref.invalidate(timelineForEntityProvider(contact.id));
+      case ChannelLaunchResult.invalid:
+        _showMessage(context, channel == CommunicationChannel.signal
+            ? CommunicationUris.missingSignalReason : CommunicationUris.missingPhoneReason);
+      case ChannelLaunchResult.unavailable:
+        _showMessage(context, 'التطبيق غير مثبت أو غير متاح.');
+      case ChannelLaunchResult.failed:
+        _showMessage(context, 'تعذر فتح التطبيق.');
     }
-    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (opened && context.mounted) {
-      final repository = await ref.read(contactsRepositoryProvider.future);
-      await repository.recordCommunication(
-        entityId: contact.id,
-        channel: channel,
-        title: communicationTitle,
-      );
-      ref.invalidate(timelineEventsProvider);
-      ref.invalidate(timelineForEntityProvider(contact.id));
-    }
-  }
-
-  String _channelLabel(BuildContext context, String channel) {
-    return switch (channel) {
-      'call' => tr(context, 'الاتصال', 'phone call'),
-      'whatsapp' => 'WhatsApp',
-      _ => tr(context, 'الرسائل النصية', 'SMS'),
-    };
   }
 }
 
 class _DetailsTab extends ConsumerWidget {
   final Contact contact;
-  final ValueChanged<String> onCommunication;
+  final ValueChanged<CommunicationChannel> onCommunication;
 
   const _DetailsTab({required this.contact, required this.onCommunication});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final primaryPhone = _firstActivePhone(contact.phones);
+    final country = ref.watch(defaultCountryCodeProvider).asData?.value;
     final infoEntries = <Widget>[
       if (contact.fullName.isNotEmpty)
         _infoLine(context, tr(context, 'الاسم الكامل', 'Full name'), contact.fullName),
@@ -194,33 +157,24 @@ class _DetailsTab extends ConsumerWidget {
           ),
         ],
         const SizedBox(height: 18),
-        if (primaryPhone != null)
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 8,
-                children: <Widget>[
-                  FilledButton.tonalIcon(
-                    onPressed: () => onCommunication('call'),
-                    icon: const Icon(Icons.call_outlined),
-                    label: Text(tr(context, 'اتصال', 'Call')),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              children: <Widget>[
+                for (final channel in CommunicationChannel.values)
+                  _ChannelButton(
+                    channel: channel,
+                    valid: (country != null || channel == CommunicationChannel.signal) &&
+                        CommunicationUris.build(channel, contact, defaultCountryCode: country ?? '+967') != null,
+                    onTap: () => onCommunication(channel),
                   ),
-                  FilledButton.tonalIcon(
-                    onPressed: () => onCommunication('whatsapp'),
-                    icon: const Icon(Icons.chat_outlined),
-                    label: const Text('WhatsApp'),
-                  ),
-                  FilledButton.tonalIcon(
-                    onPressed: () => onCommunication('sms'),
-                    icon: const Icon(Icons.sms_outlined),
-                    label: Text(tr(context, 'رسالة', 'SMS')),
-                  ),
-                ],
-              ),
+              ],
             ),
           ),
+        ),
         const SizedBox(height: 12),
         _SectionHeading(title: tr(context, 'أرقام الهاتف', 'Phone numbers')),
         const SizedBox(height: 6),
@@ -270,12 +224,8 @@ class _DetailsTab extends ConsumerWidget {
     }
     return CircleAvatar(
       radius: 44,
-      child: contact.displayName.trim().isEmpty
-          ? const Icon(Icons.person_outline, size: 40)
-          : Text(
-              String.fromCharCode(contact.displayName.runes.first),
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
+      child: ContactInitial(contact.displayName,
+        iconSize: 40, style: Theme.of(context).textTheme.headlineMedium),
     );
   }
 
@@ -431,6 +381,9 @@ class _DetailsTab extends ConsumerWidget {
       await repository.setPhoneStatus(phoneId: phone.id!, status: status);
       ref.invalidate(contactDetailProvider(contact.id));
       ref.invalidate(contactsProvider(''));
+      ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardDecisionCountsProvider);
+      ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
       ref.invalidate(timelineForEntityProvider(contact.id));
       if (context.mounted) {
@@ -567,6 +520,9 @@ class _DetailsTab extends ConsumerWidget {
       );
       ref.invalidate(contactDetailProvider(contact.id));
       ref.invalidate(contactsProvider(''));
+      ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardDecisionCountsProvider);
+      ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
     } catch (_) {
       if (context.mounted) {
@@ -585,6 +541,9 @@ class _DetailsTab extends ConsumerWidget {
       await repository.removeAlias(alias.id);
       ref.invalidate(contactDetailProvider(contact.id));
       ref.invalidate(contactsProvider(''));
+      ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardDecisionCountsProvider);
+      ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
     } catch (_) {
       if (context.mounted) {
@@ -685,6 +644,9 @@ class _DetailsTab extends ConsumerWidget {
       ref.invalidate(trustHistoryProvider(contact.id));
       ref.invalidate(contactDetailProvider(contact.id));
       ref.invalidate(contactsProvider(''));
+      ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardDecisionCountsProvider);
+      ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
       ref.invalidate(timelineForEntityProvider(contact.id));
       if (context.mounted) {
@@ -1040,13 +1002,29 @@ class _TrustBadge extends StatelessWidget {
   }
 }
 
-ContactPhone? _firstActivePhone(List<ContactPhone> phones) {
-  for (final phone in phones) {
-    if (phone.isActive) {
-      return phone;
-    }
+class _ChannelButton extends ConsumerWidget {
+  final CommunicationChannel channel;
+  final bool valid;
+  final VoidCallback onTap;
+  const _ChannelButton({required this.channel, required this.valid, required this.onTap});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final installed = ref.watch(channelAvailableProvider(channel)).asData?.value ?? false;
+    final icon = switch (channel) {
+      CommunicationChannel.call => Icons.call_outlined,
+      CommunicationChannel.whatsapp => Icons.chat_outlined,
+      CommunicationChannel.sms => Icons.sms_outlined,
+      CommunicationChannel.telegram => Icons.send_outlined,
+      CommunicationChannel.signal => Icons.forum_outlined,
+    };
+    final reason = channel == CommunicationChannel.signal
+        ? CommunicationUris.missingSignalReason : CommunicationUris.missingPhoneReason;
+    final button = installed
+        ? FilledButton.tonalIcon(onPressed: valid ? onTap : null, icon: Icon(icon), label: Text(channel.label))
+        : OutlinedButton.icon(onPressed: valid ? onTap : null, icon: Icon(icon), label: Text(channel.label));
+    return Tooltip(message: valid ? channel.label : reason, child: button);
   }
-  return null;
 }
 
 int _epochMs(String value) => DateTime.tryParse(value)?.millisecondsSinceEpoch ?? 0;

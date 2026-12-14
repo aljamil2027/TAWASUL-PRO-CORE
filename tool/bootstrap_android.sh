@@ -189,8 +189,30 @@ if manifest.exists():
         if f'{attribute}="' not in application_tag:
             missing.append(f'{attribute}="{value}"')
     if missing:
-        replacement = application_tag[:-1] + ''.join(f'\n        {attribute}' for attribute in missing) + '>'
+        closing = '/>' if application_tag.rstrip().endswith('/>') else '>'
+        replacement = application_tag[:-len(closing)].rstrip() + ''.join(f'\n        {attribute}' for attribute in missing) + closing
         text = text.replace(application_tag, replacement, 1)
+    # Extend, rather than replace, existing package visibility declarations.
+    if not re.search(r'<queries\b', text):
+        text = text.replace('</manifest>', '    <queries>\n    </queries>\n</manifest>', 1)
+    text = re.sub(r'<queries\s*/>', '<queries>\n    </queries>', text)
+    match = re.search(r'<queries\b[^>]*>(.*?)</queries>', text, re.DOTALL)
+    if match is None:
+        raise SystemExit('Unable to extend Android package visibility queries.')
+    queries = match.group(1)
+    additions = []
+    for package in ('com.whatsapp', 'com.whatsapp.w4b', 'org.telegram.messenger', 'org.thoughtcrime.securesms'):
+        if not re.search(r'<package\b[^>]*android:name=["\']' + re.escape(package) + r'["\']', queries):
+            additions.append(f'        <package android:name="{package}" />')
+    for action, scheme in (('DIAL', 'tel'), ('SENDTO', 'smsto')):
+        present = any(
+            f'android.intent.action.{action}' in intent and f'android:scheme="{scheme}"' in intent
+            for intent in re.findall(r'<intent\b.*?</intent>', queries, re.DOTALL)
+        )
+        if not present:
+            additions.append(f'        <intent><action android:name="android.intent.action.{action}" /><data android:scheme="{scheme}" /></intent>')
+    if additions:
+        text = text[:match.end(1)] + '\n' + '\n'.join(additions) + '\n    ' + text[match.end(1):]
     manifest.write_text(text)
 
     final_manifest = manifest.read_text()
@@ -255,6 +277,19 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, COMMUNICATION_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                val channel = call.argument<String>("channel").orEmpty()
+                when (call.method) {
+                    "isAvailable" -> result.success(channelAvailable(channel))
+                    "open" -> {
+                        val value = call.argument<String>("uri").orEmpty()
+                        result.success(openCommunication(channel, value))
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CONTACTS_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -274,6 +309,52 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun packageInstalled(name: String): Boolean = try {
+        packageManager.getPackageInfo(name, 0)
+        true
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
+    }
+
+    private fun channelPackage(channel: String): String? = when (channel) {
+        "whatsapp" -> listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { packageInstalled(it) }
+        "telegram" -> "org.telegram.messenger".takeIf { packageInstalled(it) }
+        "signal" -> "org.thoughtcrime.securesms".takeIf { packageInstalled(it) }
+        else -> null
+    }
+
+    private fun channelAvailable(channel: String): Boolean = when (channel) {
+        "call" -> Intent(Intent.ACTION_DIAL, Uri.parse("tel:123")).resolveActivity(packageManager) != null
+        "sms" -> Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:123")).resolveActivity(packageManager) != null
+        "whatsapp", "telegram", "signal" -> channelPackage(channel) != null
+        else -> false
+    }
+
+    private fun openCommunication(channel: String, value: String): Boolean {
+        val uri = Uri.parse(value)
+        val intent = when (channel) {
+            "call" -> if (uri.scheme == "tel") Intent(Intent.ACTION_DIAL, uri) else return false
+            "sms" -> if (uri.scheme == "smsto") Intent(Intent.ACTION_SENDTO, uri) else return false
+            "whatsapp", "telegram", "signal" -> {
+                val host = when (channel) {
+                    "whatsapp" -> "wa.me"
+                    "telegram" -> "t.me"
+                    else -> "signal.me"
+                }
+                if (uri.scheme != "https" || uri.host != host) return false
+                val target = channelPackage(channel) ?: return false
+                Intent(Intent.ACTION_VIEW, uri).setPackage(target)
+            }
+            else -> return false
+        }
+        return try {
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun requestReadContactsPermission(result: MethodChannel.Result) {
@@ -377,6 +458,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val SYSTEM_CHANNEL = "com.tawasulpro/system"
         private const val CONTACTS_CHANNEL = "com.tawasulpro/device_contacts"
+        private const val COMMUNICATION_CHANNEL = "com.tawasulpro/communication"
         private const val REQUEST_READ_CONTACTS = 4101
     }
 }

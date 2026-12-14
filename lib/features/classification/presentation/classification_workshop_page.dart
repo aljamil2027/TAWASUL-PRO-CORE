@@ -6,6 +6,7 @@ import 'package:path/path.dart' as path;
 
 import '../../../core/app_providers.dart';
 import '../../../core/identity/identity_models.dart';
+import '../../../core/theme/category_palette.dart';
 import '../../../core/ui/app_copy.dart';
 import '../../../core/ui/ltr_text.dart';
 import '../../import/data/import_repository.dart';
@@ -15,7 +16,8 @@ import '../domain/classification_models.dart';
 import '../domain/classification_rule_engine.dart';
 
 class ClassificationWorkshopPage extends ConsumerStatefulWidget {
-  const ClassificationWorkshopPage({super.key});
+  final List<String> initialSelectedIds;
+  const ClassificationWorkshopPage({this.initialSelectedIds = const <String>[], super.key});
 
   @override
   ConsumerState<ClassificationWorkshopPage> createState() => _ClassificationWorkshopPageState();
@@ -55,6 +57,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
   @override
   void initState() {
     super.initState();
+    _selectedIds.addAll(widget.initialSelectedIds);
     _tagController = TextEditingController();
   }
 
@@ -262,8 +265,12 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
     ref.invalidate(workshopContactsProvider(_filter));
     ref.invalidate(classificationScanProvider);
     ref.invalidate(categoryCountsProvider);
+    ref.invalidate(dashboardDecisionCountsProvider);
     ref.invalidate(tagsProvider);
     ref.invalidate(contactsProvider(''));
+    ref.invalidate(dashboardContactCountProvider);
+    ref.invalidate(dashboardDecisionCountsProvider);
+    ref.invalidate(dashboardRecentContactsProvider);
     ref.invalidate(recentClassificationHistoryProvider);
   }
 
@@ -439,6 +446,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
                       ),
                       tags.maybeWhen(
                         data: (items) => Wrap(spacing: 5, children: items.take(8).map((tag) => ActionChip(
+                          avatar: Icon(CategoryPalette.resolve(tag.slug, storedHex: tag.colorHex).icon, color: CategoryPalette.resolve(tag.slug, storedHex: tag.colorHex).color),
                           label: Text(tag.name), onPressed: _busy ? null : () => setState(() { _tagController.text = tag.name; }),
                         )).toList(growable: false)),
                         orElse: () => const SizedBox.shrink(),
@@ -496,6 +504,8 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
                   separatorBuilder: (_, _) => const SizedBox(height: 4),
                   itemBuilder: (context, index) {
                     final contact = items[index];
+                    final isPhoneName = RegExp(r'^[\s+()\-0-9٠-٩۰-۹]+$').hasMatch(contact.displayName) &&
+                        RegExp(r'[0-9٠-٩۰-۹]').hasMatch(contact.displayName);
                     return Card(child: CheckboxListTile(
                       key: ValueKey<String>('workshop-contact-${contact.id}'),
                       value: _allMatchingSelected || _selectedIds.contains(contact.id),
@@ -503,7 +513,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
                         _expanded = null;
                         if (selected == true) { _selectedIds.add(contact.id); } else { _selectedIds.remove(contact.id); }
                       }),
-                      title: Text(contact.displayName),
+                      title: isPhoneName ? LtrText(contact.displayName) : Text(contact.displayName),
                       subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
                         Align(alignment: Alignment.centerLeft, child: LtrText(contact.primaryPhone)),
                         Text(contact.isUncategorized ? 'بدون تصنيف' : 'التصنيفات: ${contact.tagNames.join('، ')}'),
@@ -608,6 +618,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
             if (context.mounted) Navigator.pop(context);
             ref.invalidate(tagsProvider);
             ref.invalidate(categoryCountsProvider);
+            ref.invalidate(dashboardDecisionCountsProvider);
           }, child: const Text('إضافة')),
           Flexible(child: ListView(shrinkWrap: true, children: tags.map((tag) => ListTile(
             title: Text(tag.name),
@@ -627,6 +638,7 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
                 }
                 ref.invalidate(tagsProvider);
                 ref.invalidate(categoryCountsProvider);
+                ref.invalidate(dashboardDecisionCountsProvider);
                 ref.invalidate(workshopContactsProvider(_filter));
               },
               itemBuilder: (_) => const <PopupMenuEntry<String>>[

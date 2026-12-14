@@ -8,6 +8,7 @@ import 'app/dashboard_page.dart';
 import 'app/events_page.dart';
 import 'app/settings_page.dart';
 import 'core/app_providers.dart';
+import 'core/theme/app_tokens.dart';
 import 'core/ui/app_copy.dart';
 import 'features/contacts/presentation/contacts_page.dart';
 
@@ -63,28 +64,8 @@ class _TawasulAppState extends State<TawasulApp> {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF0F766E),
-          brightness: Brightness.light,
-        ),
-        useMaterial3: true,
-        inputDecorationTheme: const InputDecorationTheme(
-          border: OutlineInputBorder(),
-          filled: true,
-        ),
-      ),
-      darkTheme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF5EEAD4),
-          brightness: Brightness.dark,
-        ),
-        useMaterial3: true,
-        inputDecorationTheme: const InputDecorationTheme(
-          border: OutlineInputBorder(),
-          filled: true,
-        ),
-      ),
+      theme: AppTokens.theme(Brightness.light),
+      darkTheme: AppTokens.theme(Brightness.dark),
       themeMode: ThemeMode.system,
       builder: (context, child) => Directionality(
         textDirection: arabic ? TextDirection.rtl : TextDirection.ltr,
@@ -187,12 +168,14 @@ class _AppShellState extends State<AppShell> {
   int _selectedIndex = 0;
   String _contactsQuery = '';
   bool _showArchived = false;
+  bool _contactsOpened = false;
 
   void _openContacts([String query = '']) {
     setState(() {
       _contactsQuery = query;
       _showArchived = false;
       _selectedIndex = 1;
+      _contactsOpened = true;
     });
   }
 
@@ -201,6 +184,7 @@ class _AppShellState extends State<AppShell> {
       _contactsQuery = '';
       _showArchived = true;
       _selectedIndex = 1;
+      _contactsOpened = true;
     });
   }
 
@@ -211,11 +195,11 @@ class _AppShellState extends State<AppShell> {
         onOpenContacts: _openContacts,
         onOpenArchive: _openArchive,
       ),
-      ContactsPage(
+      if (_contactsOpened) ContactsPage(
         key: ValueKey<String>('$_contactsQuery-$_showArchived'),
         initialQuery: _contactsQuery,
         showArchived: _showArchived,
-      ),
+      ) else const SizedBox.shrink(),
       const EventsPage(),
       SettingsPage(
         encryptedHeader: widget.snapshot.encryptedHeader,
@@ -230,6 +214,7 @@ class _AppShellState extends State<AppShell> {
         onDestinationSelected: (index) {
           setState(() {
             _selectedIndex = index;
+            if (index == 1) _contactsOpened = true;
           });
         },
         destinations: <NavigationDestination>[

@@ -50,3 +50,27 @@ class LtrText extends StatelessWidget {
     );
   }
 }
+
+/// Separates a filename's extension from its RTL stem for stable geometry.
+class LtrFilename extends StatelessWidget {
+  final String name;
+  final TextStyle? style;
+  final TextOverflow? overflow;
+  const LtrFilename(this.name, {this.style, this.overflow, super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final clean = name.replaceAll(RegExp(r'[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]'), '');
+    final dot = clean.lastIndexOf('.');
+    final hasExtension = dot > 0 && dot < clean.length - 1;
+    final stem = hasExtension ? clean.substring(0, dot) : clean;
+    final extension = hasExtension ? clean.substring(dot) : '';
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Row(textDirection: TextDirection.ltr, mainAxisSize: MainAxisSize.min, children: <Widget>[
+        Flexible(child: Text(stem, style: style, maxLines: 1, overflow: overflow ?? TextOverflow.ellipsis)),
+        if (extension.isNotEmpty) Text(extension, textDirection: TextDirection.ltr, style: style, maxLines: 1),
+      ]),
+    );
+  }
+}

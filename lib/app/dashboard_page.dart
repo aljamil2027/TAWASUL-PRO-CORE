@@ -2,7 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app_providers.dart';
+import '../core/theme/app_tokens.dart';
 import '../core/ui/app_copy.dart';
+import '../core/ui/contact_initial.dart';
 import '../features/contacts/domain/contact.dart';
 
 class DashboardPage extends ConsumerWidget {
@@ -17,15 +19,24 @@ class DashboardPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final contacts = ref.watch(contactsProvider(''));
+    final count = ref.watch(dashboardContactCountProvider);
+    final decisions = ref.watch(dashboardDecisionCountsProvider);
+    final recent = ref.watch(dashboardRecentContactsProvider);
     return Scaffold(
       appBar: AppBar(
+        backgroundColor: AppTokens.primary,
+        foregroundColor: Colors.white,
         title: Text(tr(context, 'لوحة التحكم', 'Dashboard')),
       ),
       body: RefreshIndicator(
         onRefresh: () async {
-          ref.invalidate(contactsProvider(''));
-          await ref.read(contactsProvider('').future);
+          ref.invalidate(dashboardContactCountProvider);
+          ref.invalidate(dashboardDecisionCountsProvider);
+          ref.invalidate(dashboardRecentContactsProvider);
+          await Future.wait<Object>(<Future<Object>>[
+            ref.read(dashboardContactCountProvider.future),
+            ref.read(dashboardRecentContactsProvider.future),
+          ]);
         },
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
@@ -49,10 +60,23 @@ class DashboardPage extends ConsumerWidget {
             const SizedBox(height: 20),
             _SearchCard(onSubmitted: onOpenContacts),
             const SizedBox(height: 16),
-            contacts.when(
+            count.when(
               loading: () => const _SummaryCard.loading(),
               error: (error, _) => _SummaryCard.error(error: error),
-              data: (items) => _SummaryCard(count: items.length),
+              data: (value) => _SummaryCard(count: value),
+            ),
+            const SizedBox(height: 16),
+            const _SectionHeader(title: 'يحتاج قرارك'),
+            const SizedBox(height: 8),
+            decisions.when(
+              loading: () => const Card(child: LinearProgressIndicator()),
+              error: (error, _) => _InlineError(error: error),
+              data: (value) => Card(child: Column(children: <Widget>[
+                ListTile(title: const Text('تكرارات للمراجعة'), trailing: Text('${value.duplicates}')),
+                ListTile(title: const Text('أرقام للمراجعة'), trailing: Text('${value.triage}')),
+                ListTile(title: const Text('غير مصنف'), trailing: Text('${value.uncategorized}')),
+                ListTile(title: const Text('بدون رقم'), trailing: Text('${value.noPhone}')),
+              ])),
             ),
             const SizedBox(height: 16),
             _SectionHeader(title: tr(context, 'اختصارات أساسية', 'Essential shortcuts')),
@@ -64,7 +88,7 @@ class DashboardPage extends ConsumerWidget {
             const SizedBox(height: 20),
             _SectionHeader(title: tr(context, 'آخر التحديثات', 'Latest updates')),
             const SizedBox(height: 8),
-            contacts.when(
+            recent.when(
               loading: () => const Card(
                 child: Padding(
                   padding: EdgeInsets.all(20),
@@ -73,7 +97,7 @@ class DashboardPage extends ConsumerWidget {
               ),
               error: (error, _) => _InlineError(error: error),
               data: (items) => _RecentContacts(
-                contacts: items.take(3).toList(growable: false),
+                contacts: items,
                 onOpenContacts: onOpenContacts,
               ),
             ),
@@ -86,7 +110,7 @@ class DashboardPage extends ConsumerWidget {
                 ),
                 title: Text(tr(context, 'الحماية محلية', 'Protection is local')),
                 subtitle: Text(
-                  '${tr(context, 'قاعدة البيانات', 'Database')}: ${tr(context, 'مشفرة محلياً', 'encrypted locally')}  •  Offline-first',
+                  '${tr(context, 'قاعدة البيانات', 'Database')}: ${tr(context, 'مشفرة محلياً', 'encrypted locally')}  •  ${tr(context, 'تعمل دون إنترنت', 'Works offline')}',
                 ),
               ),
             ),
@@ -383,12 +407,6 @@ class _ContactAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final name = contact.displayName.trim();
-    final initials = name.isEmpty ? Icons.person_outline : null;
-    return CircleAvatar(
-      child: initials == null
-          ? Text(String.fromCharCode(name.runes.first))
-          : Icon(initials),
-    );
+    return CircleAvatar(child: ContactInitial(contact.displayName));
   }
 }

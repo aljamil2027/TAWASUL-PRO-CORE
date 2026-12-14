@@ -305,6 +305,17 @@ ORDER BY job_id, rowid
     return rows.map(ImportJobRecord.fromRow).toList(growable: false);
   }
 
+  /// Persisted service-code source rows still awaiting a sorting decision.
+  Future<Set<String>> pendingServiceCandidateIds(String jobId) async {
+    final rows = await database.rawQuery(
+      "SELECT DISTINCT source_candidate_id FROM number_triage_items "
+      "WHERE job_id = ? AND issue_type = 'service_code' AND status = 'pending' AND service_choice = '' "
+      "AND (entity_id IS NULL OR entity_id IN (SELECT id FROM entities WHERE merged_into_entity_id IS NULL))",
+      <Object?>[jobId],
+    );
+    return rows.map((row) => row['source_candidate_id'] as String).toSet();
+  }
+
   Future<int> pendingDuplicateCount() async {
     final rows = await database.rawQuery(
       "SELECT COUNT(*) AS count FROM duplicate_candidates WHERE status = 'pending'",

@@ -11,6 +11,7 @@ import '../../../core/identity/identity_models.dart';
 import '../../../core/identity/uuid_value.dart';
 import '../../../core/phone/phone_number_normalizer.dart' as phone_normalizer;
 import '../../../core/ui/app_copy.dart';
+import '../../../core/ui/contact_initial.dart';
 import '../../../core/ui/ltr_text.dart';
 import '../data/contacts_repository.dart';
 import '../domain/contact.dart';
@@ -174,6 +175,54 @@ class _ContactFormPageState extends ConsumerState<ContactFormPage> {
               ),
             ),
             const SizedBox(height: 12),
+            const SizedBox(height: 20),
+            _SectionTitle(title: tr(context, 'أرقام الهاتف', 'Phone numbers')),
+            const SizedBox(height: 8),
+            for (var index = 0; index < _phones.length; index++) ...<Widget>[
+              _PhoneEditor(
+                controllers: _phones[index],
+                canRemove: _phones.length > 1,
+                onRemove: () => setState(() {
+                  final removed = _phones.removeAt(index);
+                  removed.dispose();
+                }),
+                onPrimary: () => setState(() {
+                  for (final phone in _phones) {
+                    phone.isPrimary = false;
+                  }
+                  _phones[index].isPrimary = true;
+                }),
+              ),
+              const SizedBox(height: 8),
+            ],
+            OutlinedButton.icon(
+              onPressed: () => setState(() => _phones.add(_PhoneControllers())),
+              icon: const Icon(Icons.add),
+              label: Text(tr(context, 'رقم آخر', 'Another number')),
+            ),
+            const SizedBox(height: 20),
+            _SectionTitle(title: tr(context, 'التصنيفات', 'Tags')),
+            const SizedBox(height: 8),
+            tags.when(
+              loading: () => const LinearProgressIndicator(),
+              error: (error, _) => Text('تعذّر إكمال العملية. حاول مرة أخرى.'),
+              data: (items) => _ChoiceChips(
+                labels: items.map((item) => item.name).toList(growable: false),
+                selected: _selectedTags,
+                onChanged: (value) => setState(() {
+                  if (_selectedTags.contains(value)) {
+                    _selectedTags.remove(value);
+                  } else {
+                    _selectedTags.add(value);
+                  }
+                }),
+              ),
+            ),
+            const SizedBox(height: 12),
+            ExpansionTile(
+              key: const ValueKey<String>('add-details'),
+              title: Text(tr(context, 'إضافة تفاصيل', 'Add details')),
+              children: <Widget>[
             TextFormField(
               controller: _fullNameController,
               textInputAction: TextInputAction.next,
@@ -361,49 +410,6 @@ class _ContactFormPageState extends ConsumerState<ContactFormPage> {
                 decoration: InputDecoration(labelText: tr(context, 'المصدر', 'Source')),
               ),
             ),
-            const SizedBox(height: 20),
-            _SectionTitle(title: tr(context, 'أرقام الهاتف', 'Phone numbers')),
-            const SizedBox(height: 8),
-            for (var index = 0; index < _phones.length; index++) ...<Widget>[
-              _PhoneEditor(
-                controllers: _phones[index],
-                canRemove: _phones.length > 1,
-                onRemove: () => setState(() {
-                  final removed = _phones.removeAt(index);
-                  removed.dispose();
-                }),
-                onPrimary: () => setState(() {
-                  for (final phone in _phones) {
-                    phone.isPrimary = false;
-                  }
-                  _phones[index].isPrimary = true;
-                }),
-              ),
-              const SizedBox(height: 8),
-            ],
-            OutlinedButton.icon(
-              onPressed: () => setState(() => _phones.add(_PhoneControllers())),
-              icon: const Icon(Icons.add),
-              label: Text(tr(context, 'رقم آخر', 'Another number')),
-            ),
-            const SizedBox(height: 20),
-            _SectionTitle(title: tr(context, 'التصنيفات', 'Tags')),
-            const SizedBox(height: 8),
-            tags.when(
-              loading: () => const LinearProgressIndicator(),
-              error: (error, _) => Text('تعذّر إكمال العملية. حاول مرة أخرى.'),
-              data: (items) => _ChoiceChips(
-                labels: items.map((item) => item.name).toList(growable: false),
-                selected: _selectedTags,
-                onChanged: (value) => setState(() {
-                  if (_selectedTags.contains(value)) {
-                    _selectedTags.remove(value);
-                  } else {
-                    _selectedTags.add(value);
-                  }
-                }),
-              ),
-            ),
             const SizedBox(height: 18),
             _SectionTitle(title: tr(context, 'مجال الحياة', 'Life domain')),
             const SizedBox(height: 8),
@@ -453,6 +459,8 @@ class _ContactFormPageState extends ConsumerState<ContactFormPage> {
                 alignLabelWithHint: true,
                 prefixIcon: const Icon(Icons.notes_outlined),
               ),
+            ),
+              ],
             ),
             const SizedBox(height: 24),
             FilledButton.icon(
@@ -650,6 +658,9 @@ class _ContactFormPageState extends ConsumerState<ContactFormPage> {
         await _resolvePhoneTransfers(repository, id, draft);
       }
       ref.invalidate(contactsProvider);
+      ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardDecisionCountsProvider);
+      ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
       ref.invalidate(timelineEventsProvider);
       if (widget.contact != null) {
@@ -887,7 +898,6 @@ class _AvatarPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final trimmed = name.trim();
     final avatarFile = avatarPath.trim();
     if (avatarFile.isNotEmpty && File(avatarFile).existsSync()) {
       return Center(
@@ -900,12 +910,8 @@ class _AvatarPreview extends StatelessWidget {
     return Center(
       child: CircleAvatar(
         radius: 42,
-        child: trimmed.isEmpty
-            ? const Icon(Icons.person_outline, size: 38)
-            : Text(
-                String.fromCharCode(trimmed.runes.first),
-                style: Theme.of(context).textTheme.headlineMedium,
-              ),
+        child: ContactInitial(name,
+          iconSize: 38, style: Theme.of(context).textTheme.headlineMedium),
       ),
     );
   }

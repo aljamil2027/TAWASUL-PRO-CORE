@@ -21,6 +21,7 @@ class _PhoneSortingCenterPageState extends ConsumerState<PhoneSortingCenterPage>
 
   Future<void> _refresh() async {
     ref.invalidate(phoneSortingCountsProvider);
+    ref.invalidate(dashboardDecisionCountsProvider);
     ref.invalidate(phoneSortingRowsProvider(_filter));
   }
 
