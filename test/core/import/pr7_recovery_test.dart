@@ -55,9 +55,36 @@ void main() {
         sourceType: ImportSourceType.vcf, sourceLabel: 'fixture.vcf', bytes: utf8.encode(vcf.toString()), existing: existing);
     final original = (await parse([])).withPendingReviewsSkipped();
     final old = await repository.createPreviewJob(original);
-    await repository.commit(old, original);
-    // Emulate the pre-migration journal (no source fingerprints).
-    await db.update('import_job_items', {'source_row_hash': null, 'incoming_name': null}, where: 'job_id = ?', whereArgs: [old]);
+    // Seed the shipped journal explicitly. Calling the corrected commit path
+    // here would no longer reproduce a legacy job that skipped 387 rows.
+    const now = '2026-01-01T00:00:00Z';
+    for (final chunk in ImportSqlLimits.chunkValues(original.candidates)) {
+      final batch = db.batch();
+      for (final candidate in chunk) {
+        final row = candidate.row;
+        final id = candidate.candidateId;
+        final created = candidate.classification == ImportClassification.newRecord;
+        if (created) {
+          batch.insert('entities', {
+            'id': id, 'entity_type': 'person', 'display_name': row.displayName,
+            'search_normalized': row.displayName, 'created_at_utc': now, 'updated_at_utc': now,
+          });
+          batch.insert('entity_phones', {
+            'id': id, 'entity_id': id, 'raw_number': row.phones.single.rawNumber,
+            'normalized_e164': row.phones.single.normalizedE164, 'created_at_utc': now, 'updated_at_utc': now,
+          });
+        }
+        batch.insert('import_job_items', {
+          'id': id, 'job_id': old, 'action': created ? 'inserted' : 'skipped',
+          'entity_id': created ? id : null, 'created_at_utc': now,
+        });
+      }
+      await batch.commit(noResult: true);
+    }
+    await db.update('import_jobs', {
+      'status': 'committed', 'inserted_count': 3906, 'skipped_count': 427,
+      'duplicate_skipped_count': 40, 'flagged_count': 387, 'committed_at_utc': now,
+    }, where: 'id = ?', whereArgs: [old]);
     Future<int> count(String table) async => (await db.rawQuery('SELECT count(*) AS n FROM $table')).single['n'] as int;
     expect(await count('entities'), 3906);
     expect(await count('number_triage_items'), 387);

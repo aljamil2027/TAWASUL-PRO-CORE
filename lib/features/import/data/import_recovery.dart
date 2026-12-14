@@ -35,12 +35,13 @@ class SourceOccurrences {
 /// Never infer a link from the name alone. A duplicate with a different name
 /// remains independently editable, but one-tap commit journals it by default.
 ImportAnalysis planRecovery(ImportAnalysis analysis, List<ExistingEntityForDuplicate> existing,
-    Map<String, String> represented) {
+    Map<String, String> represented, {bool contactsOnly = false}) {
   final byId = {for (final entity in existing) entity.id: entity};
   final occurrences = SourceOccurrences();
   ImportCandidate plan(ImportCandidate candidate) {
     final row = candidate.row;
     final key = occurrences.next(row);
+    if (contactsOnly && !candidate.requiredContact) return candidate;
     final phones = row.phones.where((p) => p.isUsable).map((p) => p.normalizedE164).toSet();
     final name = ArabicTextNormalizer.normalizeForComparison(row.displayName);
     String? target = represented[key];
@@ -56,13 +57,11 @@ ImportAnalysis planRecovery(ImportAnalysis analysis, List<ExistingEntityForDupli
     }
     if (target != null) return candidate.copyWith(decision: ImportDecision.skip, representedBy: target);
     return switch (candidate.classification) {
-      ImportClassification.noPhone || ImportClassification.incompletePhone =>
-        candidate.copyWith(decision: ImportDecision.createNew),
       ImportClassification.exactPhone || ImportClassification.serviceCode => candidate.copyWith(decision: ImportDecision.skip),
       _ => candidate,
     };
   }
   return ImportAnalysis(sourceType: analysis.sourceType, sourceLabel: analysis.sourceLabel,
       candidates: analysis.candidates.map(plan).toList(), metrics: analysis.metrics,
-      elapsedMilliseconds: analysis.elapsedMilliseconds);
+      elapsedMilliseconds: analysis.elapsedMilliseconds).withRequiredContacts();
 }

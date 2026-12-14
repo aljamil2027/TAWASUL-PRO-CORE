@@ -105,15 +105,17 @@ class ImportRepository {
   }
 
   Future<ImportAnalysis> prepare(ImportAnalysis analysis, List<ExistingEntityForDuplicate> existing) async {
+    return planRecovery(analysis, existing, await _representedSources());
+  }
+
+  Future<Map<String, String>> _representedSources() async {
     final rows = await database.rawQuery('''
 SELECT i.source_row_hash, i.entity_id FROM import_job_items i
 JOIN import_jobs j ON j.id = i.job_id JOIN entities e ON e.id = i.entity_id
 WHERE i.source_row_hash IS NOT NULL AND i.action IN ('inserted','merged')
 AND j.status = 'committed' AND j.rollback_state = 'idle' AND e.merged_into_entity_id IS NULL
 ''');
-    return planRecovery(analysis, existing, {
-      for (final row in rows) row['source_row_hash'] as String: row['entity_id'] as String,
-    });
+    return {for (final row in rows) row['source_row_hash'] as String: row['entity_id'] as String};
   }
 
   Future<Map<PhoneSyntaxClass, int>> suspectKeyCounts() async {
@@ -312,7 +314,7 @@ ORDER BY job_id, rowid
 
   Future<void> commit(
     String jobId,
-    ImportAnalysis analysis, {
+    ImportAnalysis preview, {
     ImportProgressCallback? onProgress,
     int chunkSize = 500,
   }) async {
@@ -326,6 +328,12 @@ ORDER BY job_id, rowid
     if (job.status != ImportJobStatus.preview) {
       throw StateError('Import job $jobId is no longer a preview.');
     }
+    // A caller may have passed raw parser skips instead of the prepared
+    // preview. Reconcile the journal before restoring missing contacts so a
+    // replay of a previously represented source does not create duplicates.
+    final analysis = preview.candidates.any((c) => c.requiredContact && c.decision != ImportDecision.createNew)
+        ? planRecovery(preview, const [], await _representedSources(), contactsOnly: true)
+        : preview;
     if (analysis.totalRows != job.totalRows || analysis.candidates.any((c) =>
         (c.representedBy != null || c.classification == ImportClassification.serviceCode) &&
         c.decision != ImportDecision.skip)) {
@@ -523,6 +531,12 @@ ORDER BY job_id, rowid
       );
     }
 
+    final outcomes = analysis.breakdown;
+    if (inserted != outcomes.newRecords || skipped != outcomes.skipped ||
+        merged != outcomes.duplicatesMerged || overwritten != outcomes.duplicatesOverwritten ||
+        outcomes.total != job.totalRows) {
+      throw StateError('لا تتطابق نتيجة الاستيراد مع المعاينة.');
+    }
     // Search rows and the audit event are intentionally deferred until all
     // entity chunks have committed. The FTS path uses one INSERT ... SELECT;
     // the fallback index uses the same set-based statement. This removes the

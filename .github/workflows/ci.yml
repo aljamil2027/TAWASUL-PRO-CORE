@@ -213,6 +213,7 @@ jobs:
           }
           for label in ('exact_identity', 'recovery', 'prefix', 'quiet_lists', 'arabic', 'layout'):
               required['PR7 ' + label] = 'PR7_TEST_PASS ' + label
+          required['PR7 clean install'] = 'PR7_CLEAN_INSTALL_IMPORT created=4280 triage=14 skipped=53 sourceRows=4333 invariant=true'
           required['PR7 recovery invariant'] = 'PR7_RECOVERY_REIMPORT created=373 triage=14 skipped=3946 sourceRows=4333 invariant=true'
           for label, pattern in required.items():
               matches = [line for line in tests if re.search(pattern, line)]

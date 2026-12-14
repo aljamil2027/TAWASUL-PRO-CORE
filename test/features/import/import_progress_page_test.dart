@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart' show Database, OpenDatabaseOptions, databaseFactoryFfi, inMemoryDatabasePath, sqfliteFfiInit;
 import 'package:tawasul_pro/core/app_providers.dart';
+import 'package:tawasul_pro/core/storage/database_schema.dart';
 import 'package:tawasul_pro/core/ui/ltr_text.dart';
 import 'package:tawasul_pro/features/import/data/device_contacts_importer.dart';
 import 'package:tawasul_pro/features/import/data/import_parsers.dart';
@@ -99,6 +102,34 @@ class _Repository implements ImportRepository {
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnsupportedError('Unexpected repository write.');
+}
+
+class _PreparedRepository extends _Repository {
+  final ImportAnalysis prepared;
+  final String jobId;
+  final finished = Completer<void>();
+  ImportJobRecord? saved;
+
+  _PreparedRepository(super.calls, this.prepared, this.jobId);
+
+  @override
+  Future<ImportAnalysis> prepare(ImportAnalysis analysis, List<ExistingEntityForDuplicate> existing) async => prepared;
+
+  @override
+  Future<String> createPreviewJob(ImportAnalysis analysis) async {
+    expect(analysis, same(prepared));
+    return jobId;
+  }
+
+  @override
+  Future<void> commit(String id, ImportAnalysis analysis, {ImportProgressCallback? onProgress, int chunkSize = 500}) {
+    expect(id, jobId);
+    committedAnalysis = analysis;
+    return finished.future;
+  }
+
+  @override
+  Future<ImportJobRecord?> findJob(String id) async => saved;
 }
 
 class _ControlledWorker extends ImportAnalysisWorker {
@@ -208,6 +239,95 @@ void _pass(String name) {
 }
 
 void main() {
+  group('clean-install VCF through ImportPage', () {
+    late Database db;
+    late ImportRepository sql;
+    late ImportAnalysis parsed;
+    late ImportAnalysis prepared;
+    late String jobId;
+    // Parse real bytes outside testWidgets. The controlled worker only delivers
+    // that result; no isolate or filesystem work runs on the fake clock.
+    setUpAll(() async {
+      sqfliteFfiInit();
+      db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath, options: OpenDatabaseOptions(
+        version: DatabaseSchema.version, onCreate: DatabaseSchema.create,
+        onConfigure: (database) => database.execute('PRAGMA foreign_keys = ON'),
+      ));
+      sql = ImportRepository(db);
+      final vcf = StringBuffer();
+      void card(String name, [String? number]) {
+        vcf.writeln('BEGIN:VCARD\nVERSION:3.0\nFN:$name');
+        if (number != null) vcf.writeln('TEL:$number');
+        vcf.writeln('END:VCARD');
+      }
+      for (var i = 0; i < 3907; i++) { card('A$i', '+967${770100000 + i}'); }
+      for (var i = 0; i < 347; i++) { card('B$i'); }
+      for (var i = 0; i < 26; i++) { card('C$i', '${77100000 + i}'); }
+      for (var i = 0; i < 14; i++) { card('D$i', '*${100 + i}#'); }
+      for (var i = 0; i < 39; i++) { card('E$i', '+967${770100000 + i}'); }
+      final existing = await sql.duplicateSnapshot();
+      expect(existing, isEmpty);
+      parsed = await ImportEngine.analyzeBytes(sourceType: ImportSourceType.vcf,
+          sourceLabel: 'جهات الاتصال.vcf', bytes: utf8.encode(vcf.toString()), existing: existing);
+      prepared = await sql.prepare(parsed, existing);
+      jobId = await sql.createPreviewJob(prepared);
+    });
+    tearDownAll(() => db.close());
+
+    testWidgets('one tap persists exactly the displayed 4333-row plan', (tester) async {
+      final calls = <String>[];
+      final worker = _ControlledWorker(calls);
+      final bridge = _PreparedRepository(calls, prepared, jobId);
+      await _pumpPage(tester, repository: bridge, channel: _ContactsChannel(calls), workerFactory: () => worker);
+      await _beginDeviceImport(tester);
+      worker.completion.complete(parsed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      const summary = 'جديد 4280 • تخطي 53 • دمج 0 • استبدال 0 • معلّم 387';
+      expect(find.text(summary), findsNWidgets(2));
+      expect(find.text('جديد 3907'), findsNothing);
+      expect(find.text('غير مكتمل 373'), findsNothing);
+      expect(find.text('غير مكتمل 26'), findsWidgets);
+      expect(find.text('بدون رقم 347'), findsWidgets);
+      expect(find.text('تخطي الأكواد والناقصة'), findsNothing);
+      // ignore: avoid_print
+      print('PR7_TRACE clean preview and bottom bar agree');
+      await tester.tap(find.byKey(const ValueKey<String>('import-commit')));
+      await tester.pump();
+      final plan = bridge.committedAnalysis!;
+      expect(plan.breakdown.total, 4333);
+      expect(plan.breakdown.duplicatesSkipped, 39);
+      // ignore: avoid_print
+      print('PR7_TRACE one tap submitted the displayed plan');
+      // Execute the exact argument captured at the page boundary, without
+      // re-planning, then hand the persisted job back to the page.
+      await tester.runAsync(() async {
+        await sql.commit(jobId, plan);
+        final job = (await sql.findJob(jobId))!;
+        Future<int> count(String from) async => (await db.rawQuery('SELECT COUNT(*) AS n FROM $from')).single['n'] as int;
+        final created = await count('entities');
+        final triage = await count("number_triage_items WHERE status='pending' AND issue_type='service_code' AND entity_id IS NULL");
+        expect([created, job.insertedCount, job.skippedCount, triage], [4280, 4280, 53, 14]);
+        expect(await count("number_triage_items WHERE issue_type='incomplete_phone' AND status='promoted' AND entity_id IS NOT NULL"), 26);
+        expect(await count("number_triage_items WHERE issue_type='no_phone' AND status='promoted' AND entity_id IS NOT NULL"), 347);
+        expect(await count("import_job_items i JOIN entities e ON e.id=i.entity_id WHERE i.action='skipped' AND i.incoming_name='E' || substr(e.display_name,2)"), 39);
+        expect(created + job.skippedCount, job.totalRows);
+        expect(job.breakdown.summary, summary);
+        bridge.saved = job;
+      });
+      expect(tester.takeException(), isNull);
+      bridge.finished.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('تفصيل ما بعد الاستيراد'), findsOneWidget);
+      expect(find.text(summary), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      final job = bridge.saved!;
+      // ignore: avoid_print
+      print('PR7_CLEAN_INSTALL_IMPORT created=${job.insertedCount} triage=${job.skippedCount - job.duplicateSkippedCount} skipped=${job.skippedCount} sourceRows=${job.totalRows} invariant=true');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+  });
+
   testWidgets(
     'Arabic RTL progress shows real phase counts and Cancel resets busy state without DB writes',
     (tester) async {
