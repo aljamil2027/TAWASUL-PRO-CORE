@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:path/path.dart' as path;
 import 'package:sqflite_sqlcipher/sqflite.dart' as sqlcipher;
 
+import '../backup/backup_coordinator.dart';
 import '../security/key_manager.dart';
 import 'database_schema.dart';
 import 'encrypted_backup.dart';
@@ -45,6 +46,7 @@ class EncryptedDatabase {
 
     final directory = await sqlcipher.getDatabasesPath();
     final filePath = path.join(directory, fileName);
+    await recoverInterruptedRestore(filePath);
     final key = await _keyStore.loadOrCreate(databasePath: filePath);
 
     _database = await sqlcipher.openDatabase(
