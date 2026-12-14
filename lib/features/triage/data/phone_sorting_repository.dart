@@ -82,7 +82,7 @@ ORDER BY e.display_name COLLATE NOCASE ASC, p.position ASC, p.id ASC
   Future<Map<PhoneSortingFilter, int>> counts() async {
     final all = await list();
     final unlinked = (await database.rawQuery(
-      "SELECT COUNT(*) AS count FROM number_triage_items WHERE status = 'pending' "
+      "SELECT COUNT(*) AS count FROM number_triage_items WHERE status = 'pending' AND service_choice = '' "
       'AND (entity_id IS NULL OR entity_id IN '
       '(SELECT id FROM entities WHERE merged_into_entity_id IS NULL))',
     )).single['count'] as int? ?? 0;

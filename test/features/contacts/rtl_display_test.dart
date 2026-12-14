@@ -141,14 +141,14 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      expect(find.text('جهات الاتصال.vcf'), findsOneWidget);
+      expect(find.text('\u2066\u2068جهات الاتصال\u2069\u200e.vcf\u2069'), findsOneWidget);
       // The filename Text carries an explicit LTR direction, so the `.vcf`
       // extension can never be reordered by the RTL environment.
       expect(
         find.byWidgetPredicate(
           (widget) =>
               widget is Text &&
-              widget.data == 'جهات الاتصال.vcf' &&
+              widget.data == '\u2066\u2068جهات الاتصال\u2069\u200e.vcf\u2069' &&
               widget.textDirection == TextDirection.ltr,
         ),
         findsOneWidget,

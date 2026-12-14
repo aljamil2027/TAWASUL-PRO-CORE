@@ -1,3 +1,5 @@
+import '../../../core/phone/phone_intelligence_engine.dart';
+
 /// Filters available in the bulk classification workspace. The values are
 /// local UI state; the repository translates them into bounded SQL.
 enum WorkshopScope { all, uncategorized, importBatch, operatorPrefix, ftsSearch, category, trustTier }
@@ -9,7 +11,7 @@ enum ClassificationAction { assign, remove, move, clear }
 /// operator name that may change with number portability.
 String operatorPrefixOf(String normalizedE164) {
   final value = normalizedE164.trim();
-  if (value.isEmpty) {
+  if (!const PhoneIntelligenceEngine().classify(value).plausible) {
     return '';
   }
   return value.length <= 6 ? value : value.substring(0, 6);
@@ -83,6 +85,8 @@ class WorkshopContact {
     required this.importBatchId,
   });
 
+  PhoneIntelligenceResult get syntax => const PhoneIntelligenceEngine().classify(primaryPhone);
+
   bool get isUncategorized => tagNames.isEmpty;
 
   factory WorkshopContact.fromRow(Map<String, Object?> row) {
@@ -93,7 +97,8 @@ class WorkshopContact {
       displayName: row['display_name'] as String? ?? '',
       primaryPhone: row['raw_number'] as String? ?? '',
       normalizedE164: normalized,
-      operatorPrefix: operatorPrefixOf(normalized),
+      operatorPrefix: const PhoneIntelligenceEngine().classify(row['raw_number'] as String? ?? '').plausible
+          ? operatorPrefixOf(normalized) : '',
       tagNames: rawTags.isEmpty
           ? const <String>[]
           : rawTags.split(' | ').where((tag) => tag.trim().isNotEmpty).toList(growable: false),

@@ -6,12 +6,17 @@ enum TriageIssueType { incompletePhone, noPhone, serviceCode, ambiguousDuplicate
 
 enum TriageItemStatus { pending, promoted, deleted }
 
+enum ServiceChoice { kept, archived, excluded }
+
 enum TriageIssueFilter {
   all,
   incompletePhone,
   noPhone,
   serviceCode,
   ambiguousDuplicate,
+  kept,
+  archived,
+  excluded,
 }
 
 extension TriageIssueTypeWire on TriageIssueType {
@@ -51,6 +56,7 @@ extension TriageIssueFilterWire on TriageIssueFilter {
         TriageIssueFilter.all => null,
         TriageIssueFilter.incompletePhone => TriageIssueType.incompletePhone,
         TriageIssueFilter.noPhone => TriageIssueType.noPhone,
+        TriageIssueFilter.kept || TriageIssueFilter.archived || TriageIssueFilter.excluded ||
         TriageIssueFilter.serviceCode => TriageIssueType.serviceCode,
         TriageIssueFilter.ambiguousDuplicate => TriageIssueType.ambiguousDuplicate,
       };
@@ -60,6 +66,9 @@ extension TriageIssueFilterWire on TriageIssueFilter {
         TriageIssueFilter.incompletePhone => 'غير مكتمل',
         TriageIssueFilter.noPhone => 'بدون رقم',
         TriageIssueFilter.serviceCode => 'أكواد خدمة',
+        TriageIssueFilter.kept => 'أرقام الخدمات',
+        TriageIssueFilter.archived => 'المؤرشفة',
+        TriageIssueFilter.excluded => 'المستبعدة',
         TriageIssueFilter.ambiguousDuplicate => 'تطابق غامض',
       };
 }

@@ -6,7 +6,7 @@ import '../../../core/ui/ltr_text.dart';
 import '../domain/triage_models.dart';
 import 'phone_sorting_center_page.dart';
 
-/// مركز فرز الأرقام — review, normalize, promote, or bulk-delete numbers
+/// مراجعة الاستيراد — review, normalize, promote, or bulk-delete numbers
 /// flagged during VCF, CSV, XLSX, and device-contact imports.
 class NumberTriagePage extends ConsumerStatefulWidget {
   const NumberTriagePage({super.key});
@@ -33,6 +33,21 @@ class _NumberTriagePageState extends ConsumerState<NumberTriagePage> {
     });
   }
 
+  Future<void> _choose(NumberTriageItem item, ServiceChoice choice) async {
+    setState(() => _busy = true);
+    try {
+      final repository = await ref.read(numberTriageRepositoryProvider.future);
+      await repository.chooseService(item.id, choice);
+      if (!mounted) return;
+      _selectedIds.remove(item.id);
+      ref.invalidate(triageItemsProvider);
+    } catch (_) {
+      if (mounted) setState(() => _message = 'تعذّر حفظ قرار الخدمة.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _promote(NumberTriageItem item) async {
     if (_busy) {
       return;
@@ -57,13 +72,13 @@ class _NumberTriagePageState extends ConsumerState<NumberTriagePage> {
         _message = 'تمت ترقية الرقم إلى جهة اتصال نشطة.';
       });
       ref.invalidate(triageItemsProvider(_filter));
-    } catch (error) {
+    } catch (_) {
       if (!mounted) {
         return;
       }
       setState(() {
         _busy = false;
-        _message = error.toString();
+        _message = 'تعذّر إكمال العملية. حاول مرة أخرى.';
       });
     }
   }
@@ -116,11 +131,11 @@ class _NumberTriagePageState extends ConsumerState<NumberTriagePage> {
         _message = 'تم ربط الرقم بالشخص المحدد مع حفظ سجل الملكية والهوية.';
       });
       ref.invalidate(triageItemsProvider(_filter));
-    } catch (error) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _message = error.toString();
+        _message = 'تعذّر إكمال العملية. حاول مرة أخرى.';
       });
     }
   }
@@ -165,13 +180,13 @@ class _NumberTriagePageState extends ConsumerState<NumberTriagePage> {
         _message = 'تم حذف $count من الأرقام غير الصالحة.';
       });
       ref.invalidate(triageItemsProvider(_filter));
-    } catch (error) {
+    } catch (_) {
       if (!mounted) {
         return;
       }
       setState(() {
         _busy = false;
-        _message = error.toString();
+        _message = 'تعذّر إكمال العملية. حاول مرة أخرى.';
       });
     }
   }
@@ -181,14 +196,13 @@ class _NumberTriagePageState extends ConsumerState<NumberTriagePage> {
     final items = ref.watch(triageItemsProvider(_filter));
     return Scaffold(
       appBar: AppBar(
-        title: const Text('مركز فرز الأرقام'),
+        title: const Text('مراجعة الاستيراد'),
         actions: <Widget>[
-          IconButton(
-            tooltip: 'فرز أرقام جهات الاتصال المحفوظة',
-            icon: const Icon(Icons.manage_search),
+          TextButton(
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => const PhoneSortingCenterPage()),
             ),
+            child: const Text('مركز فرز الأرقام'),
           ),
         ],
       ),
@@ -230,7 +244,7 @@ class _NumberTriagePageState extends ConsumerState<NumberTriagePage> {
           Expanded(
             child: items.when(
               loading: () => const Center(child: CircularProgressIndicator()),
-              error: (error, _) => Center(child: Text(error.toString())),
+              error: (error, _) => Center(child: Text('تعذّر إكمال العملية. حاول مرة أخرى.')),
               data: (values) {
                 if (values.isEmpty) {
                   return const Center(child: Text('لا توجد أرقام معلّقة في هذا الفلتر.'));
@@ -256,6 +270,7 @@ class _NumberTriagePageState extends ConsumerState<NumberTriagePage> {
                         });
                       },
                       onNumberChanged: (value) => _editedNumbers[item.id] = value,
+                      onService: (choice) => _choose(item, choice),
                       onPromote: () => _promote(item),
                       onLink: () => _linkToExisting(item),
                     );
@@ -293,6 +308,7 @@ class _TriageCard extends StatelessWidget {
   final String initialNumber;
   final ValueChanged<bool?> onSelected;
   final ValueChanged<String> onNumberChanged;
+  final ValueChanged<ServiceChoice> onService;
   final VoidCallback onPromote;
   final VoidCallback onLink;
 
@@ -303,6 +319,7 @@ class _TriageCard extends StatelessWidget {
     required this.initialNumber,
     required this.onSelected,
     required this.onNumberChanged,
+    required this.onService,
     required this.onPromote,
     required this.onLink,
   });
@@ -346,6 +363,17 @@ class _TriageCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 10),
+            if (item.issueType == TriageIssueType.serviceCode) ...[
+              LtrText(item.rawNumber),
+              Wrap(children: [
+                for (final choice in ServiceChoice.values)
+                  TextButton(onPressed: busy ? null : () => onService(choice), child: Text(switch (choice) {
+                    ServiceChoice.kept => 'حفظ في أرقام الخدمات',
+                    ServiceChoice.archived => 'أرشفة',
+                    ServiceChoice.excluded => 'استبعاد',
+                  })),
+              ]),
+            ] else ...[
             TextFormField(
               key: ValueKey<String>('triage-${item.id}'),
               initialValue: initialNumber,
@@ -376,6 +404,7 @@ class _TriageCard extends StatelessWidget {
                 ),
               ],
             ),
+            ],
           ],
         ),
       ),

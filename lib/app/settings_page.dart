@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app_providers.dart';
 import '../core/ui/app_copy.dart';
+import '../core/ui/ltr_text.dart';
 import '../features/classification/presentation/classification_workshop_page.dart';
 import '../features/import/presentation/import_page.dart';
 import '../features/triage/presentation/number_triage_page.dart';
@@ -107,9 +108,9 @@ class SettingsPage extends ConsumerWidget {
                   leading: const Icon(Icons.phone_in_talk_outlined),
                   title: Text(tr(context, 'رمز الدولة الافتراضي', 'Default country code')),
                   subtitle: countryCode.when(
-                    loading: () => const Text('+967'),
-                    error: (_, _) => const Text('+967'),
-                    data: (value) => Text(value, textDirection: TextDirection.ltr),
+                    loading: () => const LtrText('+967'),
+                    error: (_, _) => const LtrText('+967'),
+                    data: (value) => LtrText(value),
                   ),
                   trailing: const Icon(Icons.edit_outlined),
                   onTap: () => _editCountryCode(
@@ -159,7 +160,7 @@ class SettingsPage extends ConsumerWidget {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.phone_missed_outlined),
-                  title: const Text('مركز فرز الأرقام'),
+                  title: const Text('مراجعة الاستيراد'),
                   subtitle: const Text('تصحيح الأرقام المعلّمة وترقيتها أو حذفها جماعياً'),
                   trailing: const Icon(Icons.arrow_back_ios_new, size: 18),
                   onTap: () => Navigator.of(context).push<void>(
@@ -242,10 +243,10 @@ class SettingsPage extends ConsumerWidget {
       ref.invalidate(defaultCountryCodeProvider);
       ref.invalidate(contactsRepositoryProvider);
       ref.invalidate(contactsProvider);
-    } catch (error) {
+    } catch (_) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(error.toString())),
+          SnackBar(content: Text('تعذّر إكمال العملية. حاول مرة أخرى.')),
         );
       }
     }

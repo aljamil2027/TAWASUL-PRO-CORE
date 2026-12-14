@@ -2,6 +2,7 @@ import 'package:sqflite_sqlcipher/sqflite.dart';
 
 import '../../../core/identity/tag_slugger.dart';
 import '../../../core/identity/uuid_value.dart';
+import '../../../core/phone/phone_intelligence_engine.dart';
 import '../../../core/storage/database_schema.dart';
 import '../../../core/storage/search_index_sync.dart';
 import '../../../core/text/arabic_text_normalizer.dart';
@@ -73,6 +74,22 @@ WHERE e.is_archived = 0 AND e.merged_into_entity_id IS NULL
 GROUP BY COALESCE(t.id, '__uncategorized__'), COALESCE(t.name, 'غير مصنف')
 ''';
 
+  // Only integer rowids returned by SQLite enter the predicate; the prefix
+  // itself remains bound. List, count and bulk mutation use the same verdict.
+  Future<String> _prefixPredicate(String prefix) async {
+    final phones = await database.rawQuery('''
+SELECT p.rowid AS rid, p.raw_number, p.normalized_e164
+FROM entity_phones p JOIN entities e ON e.id = p.entity_id
+WHERE p.is_active = 1 AND e.merged_into_entity_id IS NULL AND e.is_archived = 0
+AND substr(p.normalized_e164, 1, length(?)) = ?
+''', [prefix, prefix]);
+    final engine = PhoneIntelligenceEngine(defaultCountryCode: defaultCountryCode);
+    final ids = phones.where((p) => engine.classify(p['raw_number'] as String).plausible &&
+        engine.classify(p['normalized_e164'] as String).plausible).map((p) => p['rid'] as int);
+    if (ids.isEmpty) return '0';
+    return 'e.id IN (SELECT entity_id FROM entity_phones WHERE rowid IN (${ids.join(',')}))';
+  }
+
   @override
   Future<List<WorkshopContact>> list(WorkshopFilter filter) async {
     final where = <String>['e.is_archived = 0', 'e.merged_into_entity_id IS NULL'];
@@ -90,14 +107,7 @@ GROUP BY COALESCE(t.id, '__uncategorized__'), COALESCE(t.name, 'غير مصنف'
           args.add(filter.batchId);
         }
       case WorkshopScope.operatorPrefix:
-        if (filter.prefix.isNotEmpty) {
-          where.add(
-            'EXISTS (SELECT 1 FROM entity_phones ep WHERE ep.entity_id = e.id '
-            'AND ep.is_active = 1 AND substr(ep.normalized_e164, 1, length(?)) = ?)',
-          );
-          args.add(filter.prefix);
-          args.add(filter.prefix);
-        }
+        if (filter.prefix.isNotEmpty) where.add(await _prefixPredicate(filter.prefix));
       case WorkshopScope.ftsSearch:
         final normalized = ArabicTextNormalizer.normalize(filter.query).trim();
         if (normalized.isNotEmpty) {
@@ -189,10 +199,7 @@ ORDER BY e.display_name COLLATE NOCASE ASC
           args.add(filter.batchId);
         }
       case WorkshopScope.operatorPrefix:
-        if (filter.prefix.isNotEmpty) {
-          where.add('EXISTS (SELECT 1 FROM entity_phones ep WHERE ep.entity_id = e.id AND ep.is_active = 1 AND substr(ep.normalized_e164, 1, length(?)) = ?)');
-          args.addAll(<Object?>[filter.prefix, filter.prefix]);
-        }
+        if (filter.prefix.isNotEmpty) where.add(await _prefixPredicate(filter.prefix));
       case WorkshopScope.ftsSearch:
         final normalized = ArabicTextNormalizer.normalize(filter.query).trim();
         if (normalized.isNotEmpty) {

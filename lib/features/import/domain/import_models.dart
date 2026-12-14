@@ -169,6 +169,7 @@ class ImportPhoneValue {
 }
 
 class ImportContactRow {
+  final List<String> emails;
   final int rowNumber;
   final String displayName;
   final String givenName;
@@ -179,6 +180,7 @@ class ImportContactRow {
   final List<String> tags;
 
   const ImportContactRow({
+    this.emails = const <String>[],
     required this.rowNumber,
     required this.displayName,
     this.givenName = '',
@@ -195,6 +197,7 @@ class ImportContactRow {
   bool get hasNoPhone => phones.isEmpty;
 
   Map<String, Object?> toJson() => <String, Object?>{
+    'emails': emails,
     'rowNumber': rowNumber,
     'displayName': displayName,
     'givenName': givenName,
@@ -214,6 +217,7 @@ class ImportContactRow {
         )
         .toList(growable: false);
     return ImportContactRow(
+      emails: (json['emails'] as List<Object?>? ?? const <Object?>[]).whereType<String>().toList(),
       rowNumber: json['rowNumber'] as int? ?? 0,
       displayName: json['displayName'] as String? ?? '',
       givenName: json['givenName'] as String? ?? '',
@@ -303,6 +307,7 @@ class DuplicateMatch {
 }
 
 class ImportCandidate {
+  final String? representedBy;
   final String candidateId;
   final ImportContactRow row;
   final ImportClassification classification;
@@ -318,6 +323,7 @@ class ImportCandidate {
   final bool postImportReviewSuggested;
 
   const ImportCandidate({
+    this.representedBy,
     required this.candidateId,
     required this.row,
     required this.classification,
@@ -327,14 +333,19 @@ class ImportCandidate {
     this.postImportReviewSuggested = false,
   });
 
+  bool get requiredContact => representedBy == null &&
+      (classification == ImportClassification.noPhone || classification == ImportClassification.incompletePhone);
+
   DuplicateMatch? get primaryMatch => matches.isEmpty ? null : matches.first;
 
   ImportCandidate copyWith({
+    String? representedBy,
     ImportDecision? decision,
     List<DuplicateMatch>? matches,
     ImportClassification? classification,
   }) {
     return ImportCandidate(
+      representedBy: representedBy ?? this.representedBy,
       candidateId: candidateId,
       row: row,
       classification: classification ?? this.classification,
@@ -449,6 +460,7 @@ class ImportAnalysis {
     this.metrics = const ImportAnalysisMetrics(),
   });
 
+  int get alreadyImported => candidates.where((c) => c.representedBy != null).length;
   int get totalRows => candidates.length;
   int get newCount =>
       candidates.where((item) => item.classification == ImportClassification.newRecord).length;
@@ -483,6 +495,20 @@ class ImportAnalysis {
         item.decision == ImportDecision.overwrite,
   );
 
+  // Parser defaults are conservative. Unrepresented contact rows are not
+  // duplicate decisions and must never inherit the parser's skip verdict.
+  ImportAnalysis withRequiredContacts() {
+    if (!candidates.any((c) => c.requiredContact && c.decision != ImportDecision.createNew)) return this;
+    return ImportAnalysis(
+      sourceType: sourceType, sourceLabel: sourceLabel, metrics: metrics,
+      elapsedMilliseconds: elapsedMilliseconds,
+      candidates: [for (final c in candidates)
+        if (c.requiredContact) c.copyWith(decision: ImportDecision.createNew) else c],
+    );
+  }
+
+  ImportAnalysis get commitPlan => withRequiredContacts().withPendingReviewsSkipped();
+
   /// One-tap import never merges by implication. Unchosen phone duplicates
   /// are explicitly skipped; existing persistence/rollback guards stay intact.
   ImportAnalysis withPendingReviewsSkipped() => hasUnresolvedReview
@@ -504,7 +530,8 @@ class ImportAnalysis {
         )
         .length;
     return ImportBreakdown(
-      newRecords: newCount,
+      newRecords: createCount,
+      skipped: skipCount,
       duplicatesSkipped: duplicateSkipped,
       duplicatesMerged: mergeCount,
       duplicatesOverwritten: overwriteCount,
@@ -598,6 +625,7 @@ class ImportJobRecord {
 
   ImportBreakdown get breakdown => ImportBreakdown(
         newRecords: insertedCount,
+        skipped: skippedCount,
         duplicatesSkipped: duplicateSkippedCount,
         duplicatesMerged: mergedCount,
         duplicatesOverwritten: overwrittenCount,
@@ -610,6 +638,7 @@ class ImportJobRecord {
 /// possible duplicate candidates.
 class ImportBreakdown {
   final int newRecords;
+  final int skipped;
   final int duplicatesSkipped;
   final int duplicatesMerged;
   final int duplicatesOverwritten;
@@ -617,18 +646,18 @@ class ImportBreakdown {
 
   const ImportBreakdown({
     required this.newRecords,
+    int? skipped,
     required this.duplicatesSkipped,
     required this.duplicatesMerged,
     required this.duplicatesOverwritten,
     required this.invalidFlagged,
-  });
+  }) : skipped = skipped ?? duplicatesSkipped + invalidFlagged;
 
-  int get total =>
-      newRecords +
-      duplicatesSkipped +
-      duplicatesMerged +
-      duplicatesOverwritten +
-      invalidFlagged;
+  // Flagged is an overlapping diagnostic, not another source-row outcome.
+  int get total => newRecords + skipped + duplicatesMerged + duplicatesOverwritten;
+
+  String get summary => 'جديد $newRecords • تخطي $skipped • دمج $duplicatesMerged • '
+      'استبدال $duplicatesOverwritten • معلّم $invalidFlagged';
 }
 
 class ImportProgress {

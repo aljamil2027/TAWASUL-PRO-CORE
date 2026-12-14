@@ -3,12 +3,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tawasul_pro/core/app_providers.dart';
 import 'package:tawasul_pro/core/identity/identity_models.dart';
+import 'package:tawasul_pro/core/ui/app_copy.dart';
 import 'package:tawasul_pro/features/classification/data/classification_repository.dart';
 import 'package:tawasul_pro/features/classification/domain/classification_models.dart';
 import 'package:tawasul_pro/features/classification/domain/classification_rule_engine.dart';
 import 'package:tawasul_pro/features/classification/presentation/classification_workshop_page.dart';
 import 'package:tawasul_pro/features/contacts/domain/contact.dart';
+import 'package:tawasul_pro/features/contacts/presentation/contacts_page.dart';
 import 'package:tawasul_pro/features/import/domain/import_models.dart';
+import 'package:tawasul_pro/features/import/presentation/import_page.dart';
 
 class _FakeClassificationRepository implements ClassificationRepository {
   final List<WorkshopContact> _contacts;
@@ -101,6 +104,42 @@ class _FakeClassificationRepository implements ClassificationRepository {
 }
 
 void main() {
+  testWidgets('large RTL workshop, contacts and import at 2x text', (tester) async {
+    final repository = _FakeClassificationRepository(const []);
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    for (final page in const <Widget>[ClassificationWorkshopPage(), ContactsPage(), ImportPage()]) {
+      await tester.pumpWidget(ProviderScope(overrides: [
+        classificationRepositoryProvider.overrideWith((ref) async => repository),
+        tagsProvider.overrideWith((ref) async => const <TagRecord>[]),
+        importJobsProvider.overrideWith((ref) async => const <ImportJobRecord>[]),
+        contactsProvider('').overrideWith((ref) async => const [Contact(id: 'a', displayName: 'جهة اتصال')]),
+        categoryAdoptionSummaryProvider.overrideWith((ref) async => null),
+        categoryCountsProvider.overrideWith((ref) async => const <String, int>{}),
+        classificationRulesListProvider.overrideWith((ref) async => const <ClassificationRuleDto>[]),
+        classificationScanProvider.overrideWith((ref) async => const ClassificationScanResult(
+          suggestions: <ClassificationSuggestion>[], groupedCategoryCounts: <String, int>{},
+          ruleEvaluations: 0, eligibleContactsCount: 0, enabledRulesCount: 0,
+          alreadyAssignedPairs: 0, dismissedPairs: 0,
+        )),
+        recentClassificationHistoryProvider.overrideWith((ref) async => const <Map<String, Object?>>[]),
+      ], child: MaterialApp(locale: const Locale('ar'), supportedLocales: const [Locale('ar')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: MediaQuery(data: const MediaQueryData(size: Size(390, 844), textScaler: TextScaler.linear(2)),
+          child: Directionality(textDirection: TextDirection.rtl, child: page)))));
+      // ignore: avoid_print
+      print('PR7_TRACE layout mounted ${page.runtimeType}');
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.takeException(), isNull);
+      // ignore: avoid_print
+      print('PR7_TRACE layout checked ${page.runtimeType}');
+    }
+    expect(bulkNumber(3906), '٣٬٩٠٦');
+    // ignore: avoid_print
+    print('PR7_TEST_PASS layout');
+  });
+
   testWidgets('Arabic classification workshop filters and applies a batch tag', (tester) async {
     final repository = _FakeClassificationRepository(<WorkshopContact>[
       const WorkshopContact(
@@ -146,8 +185,8 @@ void main() {
     expect(find.text('مركز التحكم بالجهات'), findsOneWidget);
     expect(find.text('تم تبنّي 2 تصنيفاً قائماً وإضافة 17 تصنيفاً افتراضياً'), findsOneWidget);
     expect(find.text('بدون تصنيف'), findsWidgets);
-    expect(find.text('بحث FTS5'), findsOneWidget);
-    expect(find.text('تطبيق'), findsOneWidget);
+    expect(find.text('البحث النصي'), findsOneWidget);
+    expect(find.text('تطبيق'), findsNothing);
     expect(find.text('أحمد'), findsOneWidget);
 
     final uncategorizedChip = find.widgetWithText(ChoiceChip, 'غير مصنف');
@@ -161,6 +200,7 @@ void main() {
     await tester.tap(firstContact);
     await tester.pumpAndSettle();
     expect(find.text('المحدد: 1'), findsOneWidget);
+    expect(find.text('تطبيق'), findsOneWidget);
     final tagField = find.byKey(const ValueKey<String>('workshop-tag'));
     await tester.enterText(tagField, 'مهم');
     expect(tester.widget<TextFormField>(tagField).controller!.text, 'مهم');
@@ -269,6 +309,9 @@ void main() {
     // ignore: avoid_print
     print('BULK_WIDGET_TEST categorized');
 
+    await tester.ensureVisible(find.text('إجراءات جماعية'));
+    await tester.tap(find.text('إجراءات جماعية'));
+    await tester.pump(const Duration(milliseconds: 200));
     final trustPicker = find.byType(DropdownButtonFormField<TrustLevel>);
     await tester.ensureVisible(trustPicker);
     await tester.tap(find.text('غير متأكد منه'));
@@ -330,15 +373,19 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('قواعد التصنيف والاقتراحات'));
+    await tester.tap(find.text('القواعد والاقتراحات'));
     await tester.pumpAndSettle();
     expect(find.text('قوة التطابق: جزئي'), findsOneWidget);
     expect(find.text('قوة التطابق: مطابق تماماً'), findsOneWidget);
     expect(find.textContaining('confidenceScore'), findsNothing);
-    await tester.tap(find.text('سجل التصنيف'));
+    await tester.tap(find.text('السجل'));
     await tester.pumpAndSettle();
-    expect(find.text('assigned · الأصدقاء'), findsOneWidget);
-    expect(find.text('bulk · 2026-01-02T00:00:00Z'), findsOneWidget);
+    expect(find.text('إضافة · الأصدقاء'), findsOneWidget);
+    expect(find.textContaining('إجراء جماعي · '), findsOneWidget);
+    expect(find.textContaining('يناير 2026'), findsOneWidget);
+    final localTime = localArabicTime('2026-01-02T00:00:00Z');
+    expect(find.text('إجراء جماعي · $localTime'), findsOneWidget);
+    expect(find.textContaining('2026-01-02T00:00:00Z'), findsNothing);
     // ignore: avoid_print
     print('SPRINT3A_TEST_PASS C15 RTL grouped suggestions, قوة التطابق badge without confidenceScore, and history view');
   }, timeout: const Timeout(Duration(seconds: 60)));

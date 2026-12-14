@@ -23,6 +23,9 @@ class PhoneIntelligenceResult {
     required this.nationalDigits,
   });
 
+  bool get plausible => syntaxClass == PhoneSyntaxClass.plausibleLocal ||
+      syntaxClass == PhoneSyntaxClass.plausibleInternational;
+
   bool get unrecognizedPrefix => hints.contains('unrecognizedPrefix');
 }
 

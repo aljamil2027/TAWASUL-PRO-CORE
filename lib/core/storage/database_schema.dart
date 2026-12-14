@@ -444,6 +444,8 @@ CREATE TABLE IF NOT EXISTS import_job_items (
   job_id TEXT NOT NULL,
   action TEXT NOT NULL CHECK (action IN ('inserted', 'merged', 'skipped')),
   entity_id TEXT,
+  source_row_hash TEXT,
+  incoming_name TEXT,
   snapshot_before_json TEXT,
   rollback_state TEXT NOT NULL DEFAULT 'pending' CHECK (rollback_state IN ('pending', 'processed')),
   rollback_processed_at_utc TEXT,
@@ -786,6 +788,11 @@ END
       createNumberTriageItemsIndexSql,
     ]) {
       await database.execute(sql);
+    }
+    final columns = (await database.rawQuery('PRAGMA table_info(number_triage_items)') as List)
+        .cast<Map<String, Object?>>();
+    if (!columns.any((column) => column['name'] == 'service_choice')) {
+      await database.execute("ALTER TABLE number_triage_items ADD COLUMN service_choice TEXT NOT NULL DEFAULT ''");
     }
   }
 
@@ -1616,6 +1623,11 @@ SELECT (SELECT COUNT(*) FROM entities) AS entity_count,
       final itemColumns = (await database.rawQuery('PRAGMA table_info(import_job_items)') as List)
           .cast<Map<String, Object?>>();
       final itemNames = itemColumns.map((column) => column['name'] as String? ?? '').toSet();
+      for (final column in const ['source_row_hash', 'incoming_name']) {
+        if (!itemNames.contains(column)) {
+          await database.execute('ALTER TABLE import_job_items ADD COLUMN $column TEXT');
+        }
+      }
       if (!itemNames.contains('rollback_state')) {
         await database.execute(
           "ALTER TABLE import_job_items ADD COLUMN rollback_state TEXT NOT NULL DEFAULT 'pending'",

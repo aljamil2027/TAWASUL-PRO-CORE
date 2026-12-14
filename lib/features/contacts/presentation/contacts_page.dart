@@ -28,6 +28,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
   late final TextEditingController _searchController;
   late String _query;
   late bool _showArchived;
+  bool _withoutPhone = false;
   TrustLevel? _trustFilter;
 
   @override
@@ -129,7 +130,9 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
             icon: const Icon(Icons.tune),
             onSelected: (filter) {
               setState(() {
+                _withoutPhone = filter == _ContactFilter.withoutPhone;
                 switch (filter) {
+                  case _ContactFilter.withoutPhone:
                   case _ContactFilter.all:
                     _showArchived = false;
                     _trustFilter = null;
@@ -146,6 +149,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
               });
             },
             itemBuilder: (context) => <PopupMenuEntry<_ContactFilter>>[
+              const PopupMenuItem(value: _ContactFilter.withoutPhone, child: Text('بدون رقم')),
               PopupMenuItem(value: _ContactFilter.all, child: Text(tr(context, 'النشطة', 'Active'))),
               PopupMenuItem(value: _ContactFilter.archived, child: Text(tr(context, 'المؤرشفة', 'Archived'))),
               PopupMenuItem(value: _ContactFilter.trusted, child: Text(tr(context, 'الموثوقة', 'Trusted'))),
@@ -193,6 +197,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
               }),
               data: (items) {
                 final filtered = items
+                    .where((item) => !_withoutPhone || item.phones.isEmpty)
                     .where((item) => _trustFilter == null || item.trustLevel == _trustFilter)
                     .where((item) =>
                         !_showArchived ||
@@ -216,7 +221,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
   }
 }
 
-enum _ContactFilter { all, archived, trusted, needsFollowUp }
+enum _ContactFilter { withoutPhone, all, archived, trusted, needsFollowUp }
 
 class _ContactsList extends StatelessWidget {
   final List<Contact> contacts;
@@ -239,7 +244,7 @@ class _ContactsList extends StatelessWidget {
       return _EmptyContacts(onAdd: onAdd);
     }
     return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 96),
+      padding: EdgeInsets.fromLTRB(20, 0, 20, 128 + MediaQuery.paddingOf(context).bottom),
       itemCount: contacts.length,
       separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
@@ -251,7 +256,7 @@ class _ContactsList extends StatelessWidget {
             title: Row(
               children: <Widget>[
                 Expanded(child: Text(contact.displayName)),
-                _TrustChip(level: contact.trustLevel),
+                if (contact.trustLevel != TrustLevel.unknown) Flexible(child: _TrustChip(level: contact.trustLevel)),
               ],
             ),
             subtitle: _ContactSubtitle(contact: contact),
@@ -294,7 +299,7 @@ class _ContactSubtitle extends StatelessWidget {
       if (contact.organization.isNotEmpty) contact.organization,
       if (contact.category.isNotEmpty) contact.category,
       ?primaryPhone,
-      if (contact.phones.length > 1) '+${contact.phones.length - 1} ${tr(context, 'أرقام أخرى', 'more numbers')}',
+      if (contact.phones.length > 1) tr(context, moreNumbers(contact.phones.length - 1), '${contact.phones.length - 1} more numbers'),
     ];
     if (details.isEmpty) {
       return Text(tr(context, 'لا توجد تفاصيل إضافية', 'No additional details'));
@@ -383,7 +388,7 @@ class _ErrorState extends StatelessWidget {
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
-            Text(error.toString(), textAlign: TextAlign.center),
+            Text('تعذّر إكمال العملية. حاول مرة أخرى.', textAlign: TextAlign.center),
             const SizedBox(height: 16),
             OutlinedButton.icon(
               onPressed: onRetry,
@@ -422,6 +427,11 @@ class _TrustChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final label = trustLevelLabel(context, level);
     return Chip(
+      avatar: Icon(switch (level) {
+        TrustLevel.trusted || TrustLevel.veryTrusted => Icons.verified_outlined,
+        TrustLevel.needsFollowUp => Icons.schedule,
+        _ => Icons.warning_amber,
+      }, size: 16),
       label: Text(label, style: Theme.of(context).textTheme.labelSmall),
       visualDensity: VisualDensity.compact,
     );

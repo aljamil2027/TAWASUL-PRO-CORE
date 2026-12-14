@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/app_providers.dart';
+import '../../../core/ui/app_copy.dart';
 import '../../../core/ui/ltr_text.dart';
 import '../../classification/presentation/classification_workshop_page.dart';
 import '../../contacts/presentation/duplicate_intelligence_page.dart';
@@ -15,7 +16,7 @@ import '../data/device_contacts_importer.dart';
 import '../data/import_parsers.dart';
 import '../domain/import_models.dart';
 
-enum _ImportFilter { all, newRecords, exactPhone, postImportReview, incompletePhone, serviceCode }
+enum _ImportFilter { all, newRecords, exactPhone, postImportReview, noPhone, incompletePhone, serviceCode }
 
 class ImportPage extends ConsumerStatefulWidget {
   final DeviceContactsImporter deviceContacts;
@@ -171,7 +172,9 @@ class _ImportPageState extends ConsumerState<ImportPage> {
           timeout: widget.timeouts.analysis,
         );
       }
-      final analysis = await analysisFuture.timeout(widget.timeouts.analysis);
+      final parsed = await analysisFuture.timeout(widget.timeouts.analysis);
+      if (!_isCurrentAnalysis(generation)) return;
+      final analysis = (await repository.prepare(parsed, existing)).withRequiredContacts();
       if (!_isCurrentAnalysis(generation)) {
         return;
       }
@@ -280,8 +283,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     if (error is TimeoutException) {
       return 'انتهت مهلة تجهيز الاستيراد. لم يتم تغيير أي بيانات. اضغط إعادة المحاولة.';
     }
-    final message = error.toString().replaceFirst(RegExp(r'^Bad state:\s*'), '').trim();
-    return message.isEmpty ? 'تعذر إكمال العملية محلياً.' : message;
+    return 'تعذّر إكمال العملية. راجع سجل الاستيراد قبل إعادة المحاولة.';
   }
 
   Future<void> _openAppSettings() async {
@@ -303,12 +305,12 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         .where((candidate) {
           return switch (_filter) {
             _ImportFilter.all => true,
-            _ImportFilter.newRecords => candidate.classification == ImportClassification.newRecord,
+            _ImportFilter.newRecords => candidate.decision == ImportDecision.createNew,
             _ImportFilter.exactPhone => candidate.classification == ImportClassification.exactPhone,
             _ImportFilter.postImportReview => candidate.postImportReviewSuggested,
             _ImportFilter.incompletePhone =>
-              candidate.classification == ImportClassification.incompletePhone ||
-                  candidate.classification == ImportClassification.noPhone,
+              candidate.classification == ImportClassification.incompletePhone,
+            _ImportFilter.noPhone => candidate.classification == ImportClassification.noPhone,
             _ImportFilter.serviceCode =>
               candidate.classification == ImportClassification.serviceCode,
           };
@@ -338,17 +340,9 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     if (analysis == null || _busy) {
       return;
     }
-    final ids = analysis.candidates.where(predicate).map((candidate) => candidate.candidateId);
+    final ids = analysis.candidates.where((c) => c.representedBy == null &&
+        c.classification != ImportClassification.serviceCode && predicate(c)).map((candidate) => candidate.candidateId);
     setState(() => _analysis = analysis.withDecisions(ids, decision));
-  }
-
-  void _skipIncompleteAndServices() {
-    _applyBulkDecision(
-      ImportDecision.skip,
-      predicate: (candidate) => candidate.classification == ImportClassification.incompletePhone ||
-          candidate.classification == ImportClassification.noPhone ||
-          candidate.classification == ImportClassification.serviceCode,
-    );
   }
 
   void _createAllVisible() {
@@ -390,7 +384,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     if (preview == null || jobId == null || !preview.hasActionableDecisions || _busy) {
       return;
     }
-    final analysis = preview.withPendingReviewsSkipped();
+    final analysis = preview.commitPlan;
     setState(() {
       _analysis = analysis;
       _busy = true;
@@ -517,7 +511,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         title: const Text('استيراد وتنظيف'),
         actions: <Widget>[
           IconButton(
-            tooltip: 'مركز فرز الأرقام',
+            tooltip: 'مراجعة الاستيراد',
             onPressed: _busy
                 ? null
                 : () => Navigator.of(context).push<void>(
@@ -552,10 +546,10 @@ class _ImportPageState extends ConsumerState<ImportPage> {
               onCommit: _commit,
             )
           : null,
-      body: CustomScrollView(
+      body: SafeArea(child: CustomScrollView(
         slivers: <Widget>[
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+            padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
             sliver: SliverList(
               delegate: SliverChildListDelegate(<Widget>[
                 _ImportStepper(currentStep: _step),
@@ -601,7 +595,6 @@ class _ImportPageState extends ConsumerState<ImportPage> {
                     analysis: analysis,
                     filter: _filter,
                     onFilterChanged: _setFilter,
-                    onSkipIncompleteAndServices: _skipIncompleteAndServices,
                     onCreateAllVisible: _createAllVisible,
                     onMergeConfirmedPhones: _mergeConfirmedPhones,
                     onSkipDuplicates: () => _applyDuplicateStrategy(ImportDecision.skip),
@@ -646,7 +639,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
               ),
             ),
         ],
-      ),
+      )),
     );
   }
 }
@@ -669,10 +662,11 @@ class _ImportStepper extends StatelessWidget {
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-        child: Row(
+        child: Wrap(alignment: WrapAlignment.spaceEvenly, runSpacing: 10,
           children: labels.asMap().entries.map((entry) {
             final active = entry.key <= currentStep;
-            return Expanded(
+            return SizedBox(
+              width: MediaQuery.textScalerOf(context).scale(68),
               child: Column(
                 children: <Widget>[
                   CircleAvatar(
@@ -800,7 +794,7 @@ class _AnalysisSummary extends StatelessWidget {
               children: <Widget>[
                 const Text('معاينة '),
                 Expanded(
-                  child: LtrText(
+                  child: LtrText.filename(
                     analysis.sourceLabel,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.titleLarge,
@@ -817,7 +811,8 @@ class _AnalysisSummary extends StatelessWidget {
               spacing: 6,
               runSpacing: 6,
               children: <Widget>[
-                Chip(label: Text('جديد ${analysis.newCount}')),
+                Chip(label: Text('جديد ${analysis.createCount}')),
+                if (analysis.alreadyImported > 0) Chip(label: Text('مستورد مسبقاً ${analysis.alreadyImported}')),
                 Chip(label: Text('تطابق برقم ${analysis.exactDuplicateCount}')),
                 Chip(label: Text('مراجعة لاحقاً ${analysis.postImportReviewCount}')),
                 Chip(label: Text('غير مكتمل ${analysis.incompletePhoneCount}')),
@@ -828,7 +823,7 @@ class _AnalysisSummary extends StatelessWidget {
             const SizedBox(height: 8),
             Text('تفصيل ما قبل الاستيراد', style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 6),
-            _BreakdownChips(breakdown: analysis.breakdown),
+            _BreakdownChips(breakdown: analysis.commitPlan.breakdown),
             if (progress != null && progress!.total > 0) ...<Widget>[
               const SizedBox(height: 10),
               LinearProgressIndicator(value: progress!.fraction),
@@ -844,7 +839,6 @@ class _AnalysisControls extends StatelessWidget {
   final ImportAnalysis analysis;
   final _ImportFilter filter;
   final ValueChanged<_ImportFilter> onFilterChanged;
-  final VoidCallback onSkipIncompleteAndServices;
   final VoidCallback onCreateAllVisible;
   final VoidCallback onMergeConfirmedPhones;
   final VoidCallback onSkipDuplicates;
@@ -855,7 +849,6 @@ class _AnalysisControls extends StatelessWidget {
     required this.analysis,
     required this.filter,
     required this.onFilterChanged,
-    required this.onSkipIncompleteAndServices,
     required this.onCreateAllVisible,
     required this.onMergeConfirmedPhones,
     required this.onSkipDuplicates,
@@ -867,14 +860,15 @@ class _AnalysisControls extends StatelessWidget {
   Widget build(BuildContext context) {
     final filters = <(_ImportFilter filter, String label, int count)>[
       (_ImportFilter.all, 'الكل', analysis.totalRows),
-      (_ImportFilter.newRecords, 'جديد', analysis.newCount),
+      (_ImportFilter.newRecords, 'جديد', analysis.createCount),
       (_ImportFilter.exactPhone, 'تطابق برقم', analysis.exactDuplicateCount),
       (_ImportFilter.postImportReview, 'مراجعة لاحقاً', analysis.postImportReviewCount),
       (
         _ImportFilter.incompletePhone,
         'غير مكتمل',
-        analysis.incompletePhoneCount + analysis.noPhoneCount,
+        analysis.incompletePhoneCount,
       ),
+      (_ImportFilter.noPhone, 'بدون رقم', analysis.noPhoneCount),
       (_ImportFilter.serviceCode, 'أكواد خدمة', analysis.serviceCodeCount),
     ];
     return Card(
@@ -909,13 +903,6 @@ class _AnalysisControls extends StatelessWidget {
               spacing: 8,
               runSpacing: 8,
               children: <Widget>[
-                OutlinedButton.icon(
-                  onPressed: analysis.incompletePhoneCount + analysis.noPhoneCount + analysis.serviceCodeCount == 0
-                      ? null
-                      : onSkipIncompleteAndServices,
-                  icon: const Icon(Icons.skip_next_outlined),
-                  label: const Text('تخطي الأكواد والناقصة'),
-                ),
                 OutlinedButton.icon(
                   onPressed: analysis.totalRows == 0 ? null : onCreateAllVisible,
                   icon: const Icon(Icons.person_add_alt_1_outlined),
@@ -978,7 +965,7 @@ class _ImportCommitBar extends StatelessWidget {
             children: <Widget>[
               Expanded(
                 child: Text(
-                  'جديد ${analysis.createCount} • تخطي ${analysis.skipCount + analysis.reviewCount} • دمج ${analysis.mergeCount} • استبدال ${analysis.overwriteCount} • معلّم ${analysis.flaggedCount}',
+                  analysis.commitPlan.breakdown.summary,
                   style: Theme.of(context).textTheme.labelLarge,
                 ),
               ),
@@ -1096,7 +1083,10 @@ class _CandidateCard extends StatelessWidget {
                 ),
             ],
             const SizedBox(height: 8),
-            DropdownButtonFormField<ImportDecision>(
+            if (candidate.representedBy != null)
+              const Text('مستورد مسبقاً')
+            else if (!candidate.requiredContact && candidate.classification != ImportClassification.serviceCode)
+              DropdownButtonFormField<ImportDecision>(
               initialValue: initialDecision,
               decoration: InputDecoration(
                 labelText: needsReview ? 'مطابقة هاتفية — الدمج اختياري' : 'الإجراء المقترح',
@@ -1110,7 +1100,7 @@ class _CandidateCard extends StatelessWidget {
             ),
             Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: Text(_decisionHint(), style: Theme.of(context).textTheme.bodySmall),
+              child: Text(candidate.representedBy == null ? _decisionHint() : '', style: Theme.of(context).textTheme.bodySmall),
             ),
           ],
         ),
@@ -1132,11 +1122,11 @@ class _CandidateCard extends StatelessWidget {
             ? 'تطابق هاتفي داخل الملف؛ سيُتخطى عند الاعتماد إن بقي للمراجعة، ولا يوجد دمج مع سجل قائم.'
             : 'تطابق هاتفي مع سجل قائم؛ اختر الدمج أو الاستبدال صراحةً، وإلا سيُتخطى عند الاعتماد.',
       ImportClassification.serviceCode =>
-        'هذا كود خدمة وليس رقماً لشخص؛ القرار المقترح تخطي ويمكن تغييره.',
+        'سيبقى كود الخدمة في مراجعة الاستيراد ولن يُضاف كجهة اتصال.',
       ImportClassification.noPhone =>
-        'بدون رقم هاتف؛ سيُتخطى تلقائياً ويمكن مراجعته في مركز فرز الأرقام.',
+        'سيُحفظ كجهة اتصال بدون رقم.',
       ImportClassification.incompletePhone =>
-        'الرقم غير مكتمل؛ سيُتخطى تلقائياً ويمكن مراجعته في مركز فرز الأرقام.',
+        'سيُحفظ الرقم كما هو للمراجعة في مركز فرز الأرقام.',
     };
   }
 
@@ -1194,15 +1184,12 @@ class _BreakdownChips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      children: <Widget>[
-        Chip(label: Text('جديد ${breakdown.newRecords}')),
-        Chip(label: Text('تكرار متخطى ${breakdown.duplicatesSkipped}')),
-        Chip(label: Text('مدموج ${breakdown.duplicatesMerged}')),
-        Chip(label: Text('مستبدل ${breakdown.duplicatesOverwritten}')),
-        Chip(label: Text('غير صالح / معلّم ${breakdown.invalidFlagged}')),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(breakdown.summary),
+        Text('من المتخطّى: تكرار ${breakdown.duplicatesSkipped}'),
+        const Text('المعلّم يشمل جهات محفوظة وأكواد خدمة، وليس عدداً إضافياً.'),
       ],
     );
   }
@@ -1230,7 +1217,7 @@ class ImportHistorySection extends ConsumerWidget {
         const SizedBox(height: 8),
         jobs.when(
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, _) => Text(error.toString()),
+          error: (error, _) => Text('تعذّر إكمال العملية. حاول مرة أخرى.'),
           data: (items) {
             if (items.isEmpty) {
               return const Text('لا توجد عمليات بعد.');
@@ -1243,8 +1230,8 @@ class ImportHistorySection extends ConsumerWidget {
                         leading: const Icon(Icons.history),
                         // Filenames such as `جهات الاتصال.vcf` must not invert
                         // their extension in the RTL history list.
-                        title: LtrText(job.sourceLabel),
-                        subtitle: Text('${job.status.wireValue} • ${job.totalRows} صف • جديد ${job.insertedCount} • دمج ${job.mergedCount} • تخطي ${job.skippedCount}'),
+                        title: LtrText.filename(job.sourceLabel),
+                        subtitle: Text('${arabicKey(job.status.wireValue)} • ${job.totalRows} صف • جديد ${job.insertedCount} • دمج ${job.mergedCount} • تخطي ${job.skippedCount}'),
                         trailing: job.status == ImportJobStatus.committed
                             ? TextButton(
                                 onPressed: busy ? null : () => onRollback(job),
