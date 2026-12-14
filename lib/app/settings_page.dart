@@ -33,24 +33,6 @@ class SettingsPage extends ConsumerWidget {
         children: <Widget>[
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text('دليل مؤشرات الثقة', style: Theme.of(context).textTheme.titleMedium),
-                  const Text('ألوان ورموز الثقة ثابتة ولا تتغير بتصنيف جهة الاتصال.'),
-                  Wrap(spacing: 6, children: <Widget>[
-                    for (final level in TrustLevel.values)
-                      if (level != TrustLevel.unknown) TrustChip(level: level),
-                  ]),
-                  const Text('غير محدد: بدون لون أو شارة.'),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Card(
-            child: Padding(
               padding: const EdgeInsets.all(18),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -152,6 +134,24 @@ class SettingsPage extends ConsumerWidget {
                   ),
                 ),
               ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text('دليل مؤشرات الثقة', style: Theme.of(context).textTheme.titleMedium),
+                  const Text('ألوان ورموز الثقة ثابتة ولا تتغير بتصنيف جهة الاتصال.'),
+                  Wrap(spacing: 6, children: <Widget>[
+                    for (final level in TrustLevel.values)
+                      if (level != TrustLevel.unknown) TrustChip(level: level),
+                  ]),
+                  const Text('غير محدد: بدون لون أو شارة.'),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 12),

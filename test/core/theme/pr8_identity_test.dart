@@ -62,6 +62,9 @@ void main() {
       home: SettingsPage(encryptedHeader: true, onLanguageChanged: (_) {}),
     )));
     await tester.pump(const Duration(milliseconds: 100));
+    await tester.scrollUntilVisible(find.text('دليل مؤشرات الثقة'), 200,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('دليل مؤشرات الثقة'), findsOneWidget);
     expect(find.text('موثوق جداً'), findsOneWidget);
     expect(find.text('احتيال محتمل'), findsOneWidget);
