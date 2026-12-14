@@ -245,10 +245,14 @@ jobs:
           required['PR8 contact card accessibility'] = r'PR8_TEST_PASS contact_card_and_a11y'
           required['PR8 dashboard refresh'] = r'PR8_TEST_PASS dashboard_refresh_without_hydration'
           required['PR8 screen polish and carryover'] = r'PR8_TEST_PASS screen_polish_and_carryover'
+          required['PR9 import summary'] = 'PR9_TEST_PASS import_summary_breakdown'
+          required['PR9 Home duplicate entry'] = 'PR9_TEST_PASS home_duplicate_entry'
+          required['PR9 article avatar initials'] = 'PR9_TEST_PASS avatar_article_initials'
+          required['PR9 Signal phone link fallback'] = 'PR9_TEST_PASS signal_phone_link_fallback'
           for label in ('tokens_contrast', 'trust_and_categories', 'avatar_and_western_digits'):
               required['PR8 ' + label] = 'PR8_TEST_PASS ' + label
-          required['PR7 clean install'] = 'PR7_CLEAN_INSTALL_IMPORT created=4280 triage=14 skipped=53 sourceRows=4333 invariant=true'
-          required['PR7 recovery invariant'] = 'PR7_RECOVERY_REIMPORT created=373 triage=14 skipped=3946 sourceRows=4333 invariant=true'
+          required['PR7 clean install'] = 'PR7_CLEAN_INSTALL_IMPORT created=4280 skipped=39 review=14 sourceRows=4333 invariant=true'
+          required['PR7 recovery invariant'] = 'PR7_RECOVERY_REIMPORT created=373 skipped=3946 review=14 sourceRows=4333 invariant=true'
           for label, pattern in required.items():
               matches = [line for line in tests if re.search(pattern, line)]
               if matches:

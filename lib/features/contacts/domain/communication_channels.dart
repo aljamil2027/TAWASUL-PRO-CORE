@@ -27,7 +27,8 @@ extension CommunicationChannelCopy on CommunicationChannel {
 /// Pure URI selection. Does not open an application or modify stored values.
 abstract final class CommunicationUris {
   static const missingPhoneReason = 'يتطلب رقماً أساسياً صالحاً ونشطاً.';
-  static const missingSignalReason = 'يتطلب رابط سيجنال محفوظاً.';
+  static const missingSignalReason = 'يتطلب رقماً صالحاً أو رابط سيجنال محفوظاً.';
+  static const signalPrivacyHint = 'قد لا يعمل إذا أخفى الشخص رقمه في سيجنال.';
   static const launchDescription = 'فتح قناة التواصل بطلب المستخدم.';
 
   /// Accept only explicitly saved links to Signal's exact HTTPS host.
@@ -59,12 +60,15 @@ abstract final class CommunicationUris {
   static Uri? build(CommunicationChannel channel, Contact contact, {String defaultCountryCode = '+967'}) {
     if (channel == CommunicationChannel.signal) {
       final saved = savedSignalUsernameUrl(contact.website);
-      return saved == null ? null : Uri.parse(saved);
+      if (saved != null) return Uri.parse(saved);
     }
     final phone = activePrimary(contact, defaultCountryCode: defaultCountryCode);
     if (phone == null) return null;
     final normalized = phone_normalizer.normalizePhoneNumber(phone.number, defaultCountryCode: defaultCountryCode);
     if (!RegExp(r'^\+[1-9][0-9]{7,14}$').hasMatch(normalized)) return null;
+    if (channel == CommunicationChannel.signal) {
+      return Uri.parse('https://signal.me/#p/$normalized');
+    }
     return switch (channel) {
       CommunicationChannel.call => Uri(scheme: 'tel', path: normalized),
       CommunicationChannel.sms => Uri(scheme: 'smsto', path: normalized),

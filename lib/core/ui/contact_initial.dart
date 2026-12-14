@@ -11,7 +11,15 @@ String? contactInitial(String name) {
     if (ArabicTextNormalizer.stripLeadingHonorifics(probe) == ArabicTextNormalizer.normalizeForComparison(probe)) break;
     index++;
   }
-  final visible = RegExp(r'[\u0621-\u064A\u066E-\u06D3A-Za-z]').firstMatch(tokens[index]);
+  var name = tokens[index];
+  final honorificProbe = '$name س';
+  final isHonorific = ArabicTextNormalizer.stripLeadingHonorifics(honorificProbe) !=
+      ArabicTextNormalizer.normalizeForComparison(honorificProbe);
+  if (!isHonorific && name.startsWith('ال') && name.length > 2 &&
+      RegExp(r'[\u0621-\u064A\u066E-\u06D3]').hasMatch(name[2])) {
+    name = name.substring(2);
+  }
+  final visible = RegExp(r'[\u0621-\u064A\u066E-\u06D3A-Za-z]').firstMatch(name);
   return visible?.group(0);
 }
 

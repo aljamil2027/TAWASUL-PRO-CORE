@@ -32,7 +32,10 @@ void main() {
     final semantics = tester.ensureSemantics();
     for (final brightness in Brightness.values) {
       for (final channel in CommunicationChannel.values) {
-        expect(_contrast(channelGlyphColor(brightness), channelCircleColor(channel, brightness)), greaterThanOrEqualTo(3));
+        expect(_contrast(channelActiveIconColor(channel, brightness), channelCircleColor(channel, brightness)),
+            greaterThanOrEqualTo(3), reason: 'active $brightness $channel');
+        expect(_contrast(channelDisabledIconColor(brightness), channelDisabledSurfaceColor(brightness)),
+            greaterThanOrEqualTo(3), reason: 'disabled $brightness $channel');
       }
     }
     var longPressed = 0;
@@ -59,7 +62,7 @@ void main() {
       expect(find.byWidgetPredicate((widget) => widget is Text && widget.data == '+201118847953' &&
           widget.textDirection == TextDirection.ltr), findsWidgets);
       expect(find.text('+1'), findsOneWidget);
-      expect(find.text('يتطلب رابط سيجنال محفوظاً.'), findsOneWidget);
+      expect(find.text(CommunicationUris.signalPrivacyHint), findsOneWidget);
       final visual = TrustVisual.forLevel(level);
       if (level == TrustLevel.unknown) {
         expect(find.byType(TrustChip), findsNothing);
@@ -74,8 +77,10 @@ void main() {
         final node = tester.widget<Semantics>(finder);
         expect(node.properties.button, isTrue);
         if (channel == CommunicationChannel.signal) {
+          expect(node.properties.enabled, isTrue);
+          expect(node.properties.hint, CommunicationUris.signalPrivacyHint);
+        } else {
           expect(node.properties.enabled, isFalse);
-          expect(node.properties.hint, 'يتطلب رابط سيجنال محفوظاً.');
         }
         expect(tester.getSize(finder).width, greaterThanOrEqualTo(48));
         expect(tester.getSize(finder).height, greaterThanOrEqualTo(48));
@@ -85,9 +90,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(longPressed, 1);
     final whatsapp = find.byWidgetPredicate((widget) => widget is Semantics && widget.properties.label == 'واتساب');
-    await tester.tap(whatsapp);
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('التطبيق غير مثبت أو غير متاح.'), findsOneWidget);
+    expect(tester.widget<Semantics>(whatsapp).properties.enabled, isFalse);
     expect(tester.takeException(), isNull);
     // ignore: avoid_print
     print('PR8_TEST_PASS contact_card_and_a11y');

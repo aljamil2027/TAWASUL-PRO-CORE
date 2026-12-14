@@ -21,14 +21,26 @@ Color channelTint(CommunicationChannel channel) => switch (channel) {
   CommunicationChannel.signal => AppTokens.signal,
 };
 
-/// The fixed neutral glyph has high contrast against the tinted circle in both themes.
 Color channelCircleColor(CommunicationChannel channel, Brightness brightness) {
   final surface = brightness == Brightness.dark ? AppTokens.darkSurface : Colors.white;
-  return Color.alphaBlend(channelTint(channel).withValues(alpha: 0.13), surface);
+  return Color.alphaBlend(channelTint(channel).withValues(alpha: 0.22), surface);
 }
+
+Color channelActiveIconColor(CommunicationChannel channel, Brightness brightness) =>
+    Color.lerp(channelTint(channel), brightness == Brightness.dark ? Colors.white : Colors.black, 0.2)!;
 
 Color channelGlyphColor(Brightness brightness) =>
     brightness == Brightness.dark ? AppTokens.darkInk : AppTokens.ink;
+
+Color channelDisabledSurfaceColor(Brightness brightness) {
+  final surface = brightness == Brightness.dark ? AppTokens.darkSurface : Colors.white;
+  return Color.alphaBlend(Colors.grey.withValues(alpha: 0.12), surface);
+}
+
+Color channelDisabledIconColor(Brightness brightness) {
+  final surface = brightness == Brightness.dark ? AppTokens.darkSurface : Colors.white;
+  return Color.alphaBlend(channelGlyphColor(brightness).withValues(alpha: 0.66), surface);
+}
 
 class ContactCard extends ConsumerWidget {
   final Contact contact;
@@ -52,7 +64,7 @@ class ContactCard extends ConsumerWidget {
     try {
       final country = await ref.read(defaultCountryCodeProvider.future);
       final bridge = ref.read(communicationBridgeProvider);
-      if (!await bridge.isAvailable(channel)) {
+      if (channel != CommunicationChannel.signal && !await bridge.isAvailable(channel)) {
         if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('التطبيق غير مثبت أو غير متاح.')));
         return;
       }
@@ -92,7 +104,6 @@ class ContactCard extends ConsumerWidget {
     final nameStyle = Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold);
     final primaryPhone = CommunicationUris.activePrimary(contact, defaultCountryCode: country ?? '+967');
     final displayPhone = primaryPhone?.number ?? contact.primaryPhone;
-    final signalMissing = CommunicationUris.savedSignalUsernameUrl(contact.website) == null;
     return Card(
       clipBehavior: Clip.antiAlias,
       child: Stack(children: <Widget>[
@@ -146,8 +157,9 @@ class ContactCard extends ConsumerWidget {
                     onTap: () => _launch(context, ref, channel),
                   ),
               ]),
-              if (signalMissing)
-                Text(CommunicationUris.missingSignalReason, style: Theme.of(context).textTheme.bodySmall),
+              Text(CommunicationUris.signalPrivacyHint,
+                maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall),
             ]),
           ),
         ),
@@ -168,7 +180,8 @@ class _QuickChannel extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final installed = ref.watch(channelAvailableProvider(channel)).asData?.value ?? false;
     final brightness = Theme.of(context).brightness;
-    final color = channelGlyphColor(brightness);
+    final enabled = valid && (installed || channel == CommunicationChannel.signal);
+    final color = enabled ? channelActiveIconColor(channel, brightness) : channelDisabledIconColor(brightness);
     final icon = switch (channel) {
       CommunicationChannel.call => Icons.call_outlined,
       CommunicationChannel.whatsapp => Icons.chat_outlined,
@@ -176,14 +189,18 @@ class _QuickChannel extends ConsumerWidget {
       CommunicationChannel.telegram => Icons.send_outlined,
       CommunicationChannel.signal => Icons.forum_outlined,
     };
-    final hint = valid ? (installed ? '' : 'التطبيق غير مثبت أو غير متاح.') :
-        channel == CommunicationChannel.signal ? CommunicationUris.missingSignalReason : CommunicationUris.missingPhoneReason;
+    final hint = channel == CommunicationChannel.signal
+        ? '${valid ? '' : '${CommunicationUris.missingSignalReason} '}${CommunicationUris.signalPrivacyHint}'
+        : valid ? (installed ? '' : 'التطبيق غير مثبت أو غير متاح.') : CommunicationUris.missingPhoneReason;
+    final circle = enabled
+        ? channelCircleColor(channel, brightness)
+        : channelDisabledSurfaceColor(brightness);
     return Semantics(
-      label: channel.label, hint: hint, button: true, enabled: valid,
+      label: channel.label, hint: hint, button: true, enabled: enabled,
       child: ExcludeSemantics(child: Tooltip(
         message: hint.isEmpty ? channel.label : hint,
         child: InkWell(
-          onTap: valid ? onTap : null,
+          onTap: enabled ? onTap : null,
           customBorder: const CircleBorder(),
           child: SizedBox.square(
             dimension: 48,
@@ -191,8 +208,8 @@ class _QuickChannel extends ConsumerWidget {
               width: 40, height: 40,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: channelCircleColor(channel, brightness),
-                border: installed && valid ? null : Border.all(color: color),
+                color: circle,
+                border: enabled ? null : Border.all(color: color),
               ),
               child: Icon(icon, color: color, size: 22),
             )),

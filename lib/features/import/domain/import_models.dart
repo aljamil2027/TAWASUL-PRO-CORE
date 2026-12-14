@@ -656,8 +656,10 @@ class ImportBreakdown {
   // Flagged is an overlapping diagnostic, not another source-row outcome.
   int get total => newRecords + skipped + duplicatesMerged + duplicatesOverwritten;
 
-  String get summary => 'جديد $newRecords • تخطي $skipped • دمج $duplicatesMerged • '
-      'استبدال $duplicatesOverwritten • معلّم $invalidFlagged';
+  int get review => skipped - duplicatesSkipped;
+
+  String get summary =>
+      'جديد $newRecords • تخطي $duplicatesSkipped • للمراجعة $review';
 }
 
 class ImportProgress {

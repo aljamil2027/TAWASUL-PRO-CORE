@@ -6,6 +6,7 @@ import '../core/theme/app_tokens.dart';
 import '../core/ui/app_copy.dart';
 import '../core/ui/contact_initial.dart';
 import '../features/contacts/domain/contact.dart';
+import '../features/contacts/presentation/duplicate_intelligence_page.dart';
 
 class DashboardPage extends ConsumerWidget {
   final ValueChanged<String> onOpenContacts;
@@ -72,10 +73,17 @@ class DashboardPage extends ConsumerWidget {
               loading: () => const Card(child: LinearProgressIndicator()),
               error: (error, _) => _InlineError(error: error),
               data: (value) => Card(child: Column(children: <Widget>[
-                ListTile(title: const Text('تكرارات للمراجعة'), trailing: Text('${value.duplicates}')),
+                ListTile(title: const Text('تكرارات من الاستيراد'), trailing: Text('${value.duplicates}')),
                 ListTile(title: const Text('أرقام للمراجعة'), trailing: Text('${value.triage}')),
                 ListTile(title: const Text('غير مصنف'), trailing: Text('${value.uncategorized}')),
                 ListTile(title: const Text('بدون رقم'), trailing: Text('${value.noPhone}')),
+                ListTile(
+                  title: const Text('فحص التكرارات'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(builder: (_) => const DuplicateIntelligencePage()),
+                  ),
+                ),
               ])),
             ),
             const SizedBox(height: 16),

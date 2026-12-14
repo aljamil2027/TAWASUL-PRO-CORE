@@ -45,7 +45,8 @@ void main() {
       localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate], home: DashboardPage(onOpenContacts: (_) {}, onOpenArchive: () {}))));
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('يحتاج قرارك'), findsOneWidget);
-    expect(find.text('تكرارات للمراجعة'), findsOneWidget);
+    expect(find.text('تكرارات من الاستيراد'), findsOneWidget);
+    expect(find.text('فحص التكرارات'), findsOneWidget);
     expect(find.text('بدون رقم'), findsOneWidget);
     expect(find.text('4280'), findsOneWidget);
     // ignore: avoid_print

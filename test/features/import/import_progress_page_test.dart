@@ -293,9 +293,9 @@ void main() {
       worker.completion.complete(parsed);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
-      const summary = 'جديد 4280 • تخطي 53 • دمج 0 • استبدال 0 • معلّم 387';
-      expect(find.text(summary), findsOneWidget);
-      expect(find.text('جديد 4280 • تخطي 39 • للمراجعة 14'), findsOneWidget);
+      const summary = 'جديد 4280 • تخطي 39 • للمراجعة 14';
+      expect(find.text(summary), findsNWidgets(2));
+      expect(find.text('جديد 4280 • تخطي 39 • للمراجعة 14'), findsNWidgets(2));
       expect(find.text('جديد 3907'), findsNothing);
       expect(find.text('غير مكتمل 373'), findsNothing);
       expect(find.text('غير مكتمل 26'), findsWidgets);
@@ -323,8 +323,10 @@ void main() {
         expect(await count("number_triage_items WHERE issue_type='no_phone' AND status='promoted' AND entity_id IS NOT NULL"), 347);
         expect(await count("import_job_items i JOIN entities e ON e.id=i.entity_id WHERE i.action='skipped' AND i.incoming_name='E' || substr(e.display_name,2)"), 39);
         expect(created + job.skippedCount, job.totalRows);
-        expect(job.breakdown.summary, summary);
-        bridge.saved = job;
+      expect(job.breakdown.summary, summary);
+      // ignore: avoid_print
+      print('PR9_TEST_PASS import_summary_breakdown');
+      bridge.saved = job;
       });
       expect(tester.takeException(), isNull);
       bridge.finished.complete();
@@ -335,7 +337,7 @@ void main() {
       expect(tester.takeException(), isNull);
       final job = bridge.saved!;
       // ignore: avoid_print
-      print('PR7_CLEAN_INSTALL_IMPORT created=${job.insertedCount} triage=${job.skippedCount - job.duplicateSkippedCount} skipped=${job.skippedCount} sourceRows=${job.totalRows} invariant=true');
+      print('PR7_CLEAN_INSTALL_IMPORT created=${job.insertedCount} skipped=${job.duplicateSkippedCount} review=${job.skippedCount - job.duplicateSkippedCount} sourceRows=${job.totalRows} invariant=true');
     }, timeout: const Timeout(Duration(minutes: 3)));
   });
 
