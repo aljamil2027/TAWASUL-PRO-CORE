@@ -360,7 +360,7 @@ class IdentityRepository {
       entityId: entityId,
       eventType: 'communication_$channel',
       title: title,
-      description: 'فتح قناة التواصل بعد تأكيد المستخدم.',
+      description: 'فتح قناة التواصل بطلب المستخدم.',
       occurredAtUtc: now,
       recordedAtUtc: now,
       source: 'human_in_the_loop',
