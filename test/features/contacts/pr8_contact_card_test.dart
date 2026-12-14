@@ -52,7 +52,7 @@ void main() {
           child: Directionality(textDirection: TextDirection.rtl,
             child: Scaffold(body: SingleChildScrollView(child: ContactCard(
               contact: contact, onOpen: () {}, onLongPress: () => longPressed++,
-            )))),
+            ))))),
       )));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump(const Duration(milliseconds: 100));
