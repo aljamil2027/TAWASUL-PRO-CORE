@@ -63,6 +63,8 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
     );
     if (saved == true && mounted) {
       ref.invalidate(contactsProvider);
+      ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
       ref.invalidate(timelineEventsProvider);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -77,6 +79,8 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
     );
     if (mounted) {
       ref.invalidate(contactsProvider);
+      ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
       ref.invalidate(timelineEventsProvider);
     }
@@ -90,6 +94,8 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
       await repository.archive(contact.id);
     }
     ref.invalidate(contactsProvider);
+    ref.invalidate(dashboardContactCountProvider);
+    ref.invalidate(dashboardRecentContactsProvider);
     ref.invalidate(archivedContactsProvider);
     ref.invalidate(timelineEventsProvider);
   }
@@ -120,6 +126,8 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
               );
               if (mounted) {
                 ref.invalidate(contactsProvider);
+                ref.invalidate(dashboardContactCountProvider);
+                ref.invalidate(dashboardRecentContactsProvider);
                 ref.invalidate(archivedContactsProvider);
                 ref.invalidate(timelineEventsProvider);
               }
@@ -193,6 +201,8 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (error, _) => _ErrorState(error: error, onRetry: () {
                 ref.invalidate(contactsProvider);
+                ref.invalidate(dashboardContactCountProvider);
+                ref.invalidate(dashboardRecentContactsProvider);
                 ref.invalidate(archivedContactsProvider);
               }),
               data: (items) {
@@ -210,7 +220,17 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
                   onOpen: _openDetail,
                   onEdit: _openForm,
                   onArchive: _archiveOrRestore,
-                  onAdd: () => _openForm(),
+                  emptyMessage: _query.isNotEmpty
+                      ? 'لا توجد نتائج مطابقة للبحث'
+                      : _showArchived
+                          ? 'لا توجد جهات مؤرشفة'
+                          : _withoutPhone
+                              ? 'لا توجد جهات بدون رقم'
+                              : _trustFilter == TrustLevel.trusted
+                                  ? 'لا توجد جهات موثوقة'
+                                  : _trustFilter == TrustLevel.needsFollowUp
+                                      ? 'لا توجد جهات بحاجة إلى متابعة'
+                                      : 'لا توجد جهات اتصال بعد',
                 );
               },
             ),
@@ -228,20 +248,20 @@ class _ContactsList extends StatelessWidget {
   final ValueChanged<Contact> onOpen;
   final ValueChanged<Contact> onEdit;
   final ValueChanged<Contact> onArchive;
-  final VoidCallback onAdd;
+  final String emptyMessage;
 
   const _ContactsList({
     required this.contacts,
     required this.onOpen,
     required this.onEdit,
     required this.onArchive,
-    required this.onAdd,
+    required this.emptyMessage,
   });
 
   @override
   Widget build(BuildContext context) {
     if (contacts.isEmpty) {
-      return _EmptyContacts(onAdd: onAdd);
+      return _EmptyContacts(message: emptyMessage);
     }
     return ListView.separated(
       padding: EdgeInsets.fromLTRB(20, 0, 20, 128 + MediaQuery.paddingOf(context).bottom),
@@ -325,9 +345,9 @@ class _ContactSubtitle extends StatelessWidget {
 }
 
 class _EmptyContacts extends StatelessWidget {
-  final VoidCallback onAdd;
+  final String message;
 
-  const _EmptyContacts({required this.onAdd});
+  const _EmptyContacts({required this.message});
 
   @override
   Widget build(BuildContext context) {
@@ -339,26 +359,7 @@ class _EmptyContacts extends StatelessWidget {
           children: <Widget>[
             Icon(Icons.people_outline, size: 72, color: Theme.of(context).colorScheme.primary),
             const SizedBox(height: 16),
-            Text(
-              tr(context, 'لا توجد جهات اتصال بعد', 'No contacts yet'),
-              style: Theme.of(context).textTheme.titleLarge,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              tr(
-                context,
-                'ابدأ بسجل حقيقي واحد. لن نضيف بيانات تجريبية من تلقاء أنفسنا.',
-                'Start with one real record. No sample data is added automatically.',
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 20),
-            FilledButton.icon(
-              onPressed: onAdd,
-              icon: const Icon(Icons.add),
-              label: Text(tr(context, 'إضافة جهة اتصال', 'Add contact')),
-            ),
+            Text(message, style: Theme.of(context).textTheme.titleLarge, textAlign: TextAlign.center),
           ],
         ),
       ),

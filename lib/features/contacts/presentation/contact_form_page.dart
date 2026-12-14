@@ -650,6 +650,8 @@ class _ContactFormPageState extends ConsumerState<ContactFormPage> {
         await _resolvePhoneTransfers(repository, id, draft);
       }
       ref.invalidate(contactsProvider);
+      ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
       ref.invalidate(timelineEventsProvider);
       if (widget.contact != null) {

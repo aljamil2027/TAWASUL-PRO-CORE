@@ -34,6 +34,21 @@ class ContactsRepository {
     return records.map(Contact.fromRecord).toList(growable: false);
   }
 
+  /// A bounded name-only projection for the dashboard, without list hydration.
+  Future<List<Contact>> recentNames() async {
+    final rows = await identity.database.query(
+      'entities',
+      columns: <String>['id', 'display_name'],
+      where: 'merged_into_entity_id IS NULL AND is_archived = 0',
+      orderBy: 'updated_at_utc DESC, display_name COLLATE NOCASE ASC',
+      limit: 3,
+    );
+    return rows.map((row) => Contact(
+      id: row['id'] as String,
+      displayName: row['display_name'] as String,
+    )).toList(growable: false);
+  }
+
   Future<Contact?> findById(String id) async {
     final record = await identity.findById(id);
     return record == null ? null : Contact.fromRecord(record);

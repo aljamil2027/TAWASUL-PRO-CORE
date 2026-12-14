@@ -46,6 +46,8 @@ class _DuplicateIntelligencePageState extends ConsumerState<DuplicateIntelligenc
       setState(() => _message = 'تم الدمج بعد موافقتك؛ يمكنك التراجع من سجل الدمج أدناه.');
       ref.invalidate(duplicateReviewSnapshotProvider);
       ref.invalidate(contactsProvider);
+      ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
       ref.invalidate(timelineEventsProvider);
       setState(() {});
@@ -87,6 +89,8 @@ class _DuplicateIntelligencePageState extends ConsumerState<DuplicateIntelligenc
       });
       ref.invalidate(duplicateReviewSnapshotProvider);
       ref.invalidate(contactsProvider);
+      ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardRecentContactsProvider);
       setState(() {});
     } catch (_) {
       if (mounted) setState(() => _message = 'تعذّر إكمال العملية. حاول مرة أخرى.');

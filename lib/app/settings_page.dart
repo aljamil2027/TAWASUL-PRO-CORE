@@ -243,6 +243,8 @@ class SettingsPage extends ConsumerWidget {
       ref.invalidate(defaultCountryCodeProvider);
       ref.invalidate(contactsRepositoryProvider);
       ref.invalidate(contactsProvider);
+      ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardRecentContactsProvider);
     } catch (_) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

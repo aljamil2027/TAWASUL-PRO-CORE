@@ -264,6 +264,8 @@ class _ClassificationWorkshopPageState extends ConsumerState<ClassificationWorks
     ref.invalidate(categoryCountsProvider);
     ref.invalidate(tagsProvider);
     ref.invalidate(contactsProvider(''));
+    ref.invalidate(dashboardContactCountProvider);
+    ref.invalidate(dashboardRecentContactsProvider);
     ref.invalidate(recentClassificationHistoryProvider);
   }
 

@@ -187,12 +187,14 @@ class _AppShellState extends State<AppShell> {
   int _selectedIndex = 0;
   String _contactsQuery = '';
   bool _showArchived = false;
+  bool _contactsOpened = false;
 
   void _openContacts([String query = '']) {
     setState(() {
       _contactsQuery = query;
       _showArchived = false;
       _selectedIndex = 1;
+      _contactsOpened = true;
     });
   }
 
@@ -201,6 +203,7 @@ class _AppShellState extends State<AppShell> {
       _contactsQuery = '';
       _showArchived = true;
       _selectedIndex = 1;
+      _contactsOpened = true;
     });
   }
 
@@ -211,11 +214,11 @@ class _AppShellState extends State<AppShell> {
         onOpenContacts: _openContacts,
         onOpenArchive: _openArchive,
       ),
-      ContactsPage(
+      if (_contactsOpened) ContactsPage(
         key: ValueKey<String>('$_contactsQuery-$_showArchived'),
         initialQuery: _contactsQuery,
         showArchived: _showArchived,
-      ),
+      ) else const SizedBox.shrink(),
       const EventsPage(),
       SettingsPage(
         encryptedHeader: widget.snapshot.encryptedHeader,
@@ -230,6 +233,7 @@ class _AppShellState extends State<AppShell> {
         onDestinationSelected: (index) {
           setState(() {
             _selectedIndex = index;
+            if (index == 1) _contactsOpened = true;
           });
         },
         destinations: <NavigationDestination>[

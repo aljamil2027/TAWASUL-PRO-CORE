@@ -423,6 +423,8 @@ class _ImportPageState extends ConsumerState<ImportPage> {
       ref.invalidate(importJobsProvider);
       ref.invalidate(pendingDuplicateCountProvider);
       ref.invalidate(contactsProvider);
+      ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
       ref.invalidate(timelineEventsProvider);
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم اعتماد الاستيراد محلياً.')));
@@ -488,6 +490,8 @@ class _ImportPageState extends ConsumerState<ImportPage> {
       ref.invalidate(importJobsProvider);
       ref.invalidate(pendingDuplicateCountProvider);
       ref.invalidate(contactsProvider);
+      ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
       ref.invalidate(timelineEventsProvider);
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم التراجع الكامل وتسجيل الحدث محلياً.')));

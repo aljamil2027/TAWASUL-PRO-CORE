@@ -776,41 +776,58 @@ WHERE id IN ($placeholders) AND is_archived = 0 AND merged_into_entity_id IS NUL
   }
 
   Future<List<EntityRecord>> _recordsFromRows(List<Map<String, Object?>> rows) async {
+    if (rows.isEmpty) return <EntityRecord>[];
     final records = <EntityRecord>[];
-    for (final row in rows) {
-      records.add(await _recordFromRow(row));
+    // Stay below SQLite's traditional 999-variable limit, even on older Android.
+    for (var start = 0; start < rows.length; start += 400) {
+      final end = start + 400 < rows.length ? start + 400 : rows.length;
+      final chunk = rows.sublist(start, end);
+      final ids = chunk.map((row) => row['id'] as String).toList();
+      final placeholders = List<String>.filled(ids.length, '?').join(', ');
+      final profiles = await database.query('person_profiles', where: 'entity_id IN ($placeholders)', whereArgs: ids);
+      final phones = await database.query('entity_phones', where: 'entity_id IN ($placeholders)', whereArgs: ids, orderBy: 'position ASC, id ASC');
+      final tags = await database.rawQuery(
+        'SELECT tags.*, entity_tags.entity_id AS _owner_id FROM tags INNER JOIN entity_tags ON entity_tags.tag_id = tags.id WHERE entity_tags.entity_id IN ($placeholders) ORDER BY tags.name COLLATE NOCASE ASC', ids);
+      final domains = await database.rawQuery(
+        'SELECT life_domains.*, entity_life_domains.entity_id AS _owner_id FROM life_domains INNER JOIN entity_life_domains ON entity_life_domains.life_domain_id = life_domains.id WHERE entity_life_domains.entity_id IN ($placeholders) ORDER BY life_domains.name COLLATE NOCASE ASC', ids);
+      final aliases = await database.query('contact_aliases', where: 'entity_id IN ($placeholders)', whereArgs: ids,
+        orderBy: "CASE alias_type WHEN 'previous' THEN 0 ELSE 1 END, recorded_at ASC");
+      Map<String, List<Map<String, Object?>>> group(List<Map<String, Object?>> values, String key) {
+        final result = <String, List<Map<String, Object?>>>{};
+        for (final value in values) {
+          result.putIfAbsent(value[key] as String, () => <Map<String, Object?>>[]).add(value);
+        }
+        return result;
+      }
+      final profileById = group(profiles, 'entity_id');
+      final phoneById = group(phones, 'entity_id');
+      final tagById = group(tags, '_owner_id');
+      final domainById = group(domains, '_owner_id');
+      final aliasById = group(aliases, 'entity_id');
+      for (final row in chunk) {
+        final id = row['id'] as String;
+        records.add(_recordFromParts(row,
+          profileById[id] ?? const [], phoneById[id] ?? const [],
+          tagById[id] ?? const [], domainById[id] ?? const [],
+          aliasById[id] ?? const []));
+      }
     }
     return records;
   }
 
   Future<EntityRecord> _recordFromRow(Map<String, Object?> row) async {
+    return (await _recordsFromRows(<Map<String, Object?>>[row])).single;
+  }
+
+  EntityRecord _recordFromParts(
+    Map<String, Object?> row,
+    List<Map<String, Object?>> profileRows,
+    List<Map<String, Object?>> phoneRows,
+    List<Map<String, Object?>> tagRows,
+    List<Map<String, Object?>> domainRows,
+    List<Map<String, Object?>> aliasRows,
+  ) {
     final id = row['id'] as String;
-    final profileRows = await database.query(
-      'person_profiles',
-      where: 'entity_id = ?',
-      whereArgs: <Object?>[id],
-      limit: 1,
-    );
-    final phoneRows = await database.query(
-      'entity_phones',
-      where: 'entity_id = ?',
-      whereArgs: <Object?>[id],
-      orderBy: 'position ASC, id ASC',
-    );
-    final tagRows = await database.rawQuery(
-      '''SELECT tags.* FROM tags INNER JOIN entity_tags ON entity_tags.tag_id = tags.id WHERE entity_tags.entity_id = ? ORDER BY tags.name COLLATE NOCASE ASC''',
-      <Object?>[id],
-    );
-    final domainRows = await database.rawQuery(
-      '''SELECT life_domains.* FROM life_domains INNER JOIN entity_life_domains ON entity_life_domains.life_domain_id = life_domains.id WHERE entity_life_domains.entity_id = ? ORDER BY life_domains.name COLLATE NOCASE ASC''',
-      <Object?>[id],
-    );
-    final aliasRows = await database.query(
-      'contact_aliases',
-      where: 'entity_id = ?',
-      whereArgs: <Object?>[id],
-      orderBy: "CASE alias_type WHEN 'previous' THEN 0 ELSE 1 END, recorded_at ASC",
-    );
     final profile = profileRows.isEmpty ? const <String, Object?>{} : profileRows.single;
     return EntityRecord(
       id: id,

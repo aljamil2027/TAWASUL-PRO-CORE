@@ -17,15 +17,20 @@ class DashboardPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final contacts = ref.watch(contactsProvider(''));
+    final count = ref.watch(dashboardContactCountProvider);
+    final recent = ref.watch(dashboardRecentContactsProvider);
     return Scaffold(
       appBar: AppBar(
         title: Text(tr(context, 'لوحة التحكم', 'Dashboard')),
       ),
       body: RefreshIndicator(
         onRefresh: () async {
-          ref.invalidate(contactsProvider(''));
-          await ref.read(contactsProvider('').future);
+          ref.invalidate(dashboardContactCountProvider);
+          ref.invalidate(dashboardRecentContactsProvider);
+          await Future.wait<Object>(<Future<Object>>[
+            ref.read(dashboardContactCountProvider.future),
+            ref.read(dashboardRecentContactsProvider.future),
+          ]);
         },
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
@@ -49,10 +54,10 @@ class DashboardPage extends ConsumerWidget {
             const SizedBox(height: 20),
             _SearchCard(onSubmitted: onOpenContacts),
             const SizedBox(height: 16),
-            contacts.when(
+            count.when(
               loading: () => const _SummaryCard.loading(),
               error: (error, _) => _SummaryCard.error(error: error),
-              data: (items) => _SummaryCard(count: items.length),
+              data: (value) => _SummaryCard(count: value),
             ),
             const SizedBox(height: 16),
             _SectionHeader(title: tr(context, 'اختصارات أساسية', 'Essential shortcuts')),
@@ -64,7 +69,7 @@ class DashboardPage extends ConsumerWidget {
             const SizedBox(height: 20),
             _SectionHeader(title: tr(context, 'آخر التحديثات', 'Latest updates')),
             const SizedBox(height: 8),
-            contacts.when(
+            recent.when(
               loading: () => const Card(
                 child: Padding(
                   padding: EdgeInsets.all(20),
@@ -73,7 +78,7 @@ class DashboardPage extends ConsumerWidget {
               ),
               error: (error, _) => _InlineError(error: error),
               data: (items) => _RecentContacts(
-                contacts: items.take(3).toList(growable: false),
+                contacts: items,
                 onOpenContacts: onOpenContacts,
               ),
             ),
@@ -86,7 +91,7 @@ class DashboardPage extends ConsumerWidget {
                 ),
                 title: Text(tr(context, 'الحماية محلية', 'Protection is local')),
                 subtitle: Text(
-                  '${tr(context, 'قاعدة البيانات', 'Database')}: ${tr(context, 'مشفرة محلياً', 'encrypted locally')}  •  Offline-first',
+                  '${tr(context, 'قاعدة البيانات', 'Database')}: ${tr(context, 'مشفرة محلياً', 'encrypted locally')}  •  ${tr(context, 'تعمل دون إنترنت', 'Works offline')}',
                 ),
               ),
             ),

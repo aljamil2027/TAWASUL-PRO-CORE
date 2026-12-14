@@ -431,6 +431,8 @@ class _DetailsTab extends ConsumerWidget {
       await repository.setPhoneStatus(phoneId: phone.id!, status: status);
       ref.invalidate(contactDetailProvider(contact.id));
       ref.invalidate(contactsProvider(''));
+      ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
       ref.invalidate(timelineForEntityProvider(contact.id));
       if (context.mounted) {
@@ -567,6 +569,8 @@ class _DetailsTab extends ConsumerWidget {
       );
       ref.invalidate(contactDetailProvider(contact.id));
       ref.invalidate(contactsProvider(''));
+      ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
     } catch (_) {
       if (context.mounted) {
@@ -585,6 +589,8 @@ class _DetailsTab extends ConsumerWidget {
       await repository.removeAlias(alias.id);
       ref.invalidate(contactDetailProvider(contact.id));
       ref.invalidate(contactsProvider(''));
+      ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
     } catch (_) {
       if (context.mounted) {
@@ -685,6 +691,8 @@ class _DetailsTab extends ConsumerWidget {
       ref.invalidate(trustHistoryProvider(contact.id));
       ref.invalidate(contactDetailProvider(contact.id));
       ref.invalidate(contactsProvider(''));
+      ref.invalidate(dashboardContactCountProvider);
+      ref.invalidate(dashboardRecentContactsProvider);
       ref.invalidate(archivedContactsProvider);
       ref.invalidate(timelineForEntityProvider(contact.id));
       if (context.mounted) {

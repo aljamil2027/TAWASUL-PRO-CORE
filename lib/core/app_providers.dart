@@ -174,6 +174,17 @@ final pendingDuplicateCountProvider = FutureProvider.autoDispose<int>((ref) asyn
   return repository.pendingDuplicateCount();
 });
 
+/// Dashboard queries intentionally avoid hydrating phone, tag and profile rows.
+final dashboardContactCountProvider = FutureProvider.autoDispose<int>((ref) async {
+  final repository = await ref.watch(contactsRepositoryProvider.future);
+  return repository.count();
+});
+
+final dashboardRecentContactsProvider = FutureProvider.autoDispose<List<Contact>>((ref) async {
+  final repository = await ref.watch(contactsRepositoryProvider.future);
+  return repository.recentNames();
+});
+
 final contactsProvider = FutureProvider.autoDispose.family<List<Contact>, String>(
   (ref, query) async {
     final repository = await ref.watch(contactsRepositoryProvider.future);
