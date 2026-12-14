@@ -40,7 +40,6 @@ class _ImportPageState extends ConsumerState<ImportPage> {
   ImportSourceType? _retrySource;
   ImportAnalysis? _analysis;
   String? _jobId;
-  Set<String>? _pendingServiceIds;
   int _step = 0;
   bool _busy = false;
   ImportProgress? _progress;
@@ -64,7 +63,6 @@ class _ImportPageState extends ConsumerState<ImportPage> {
       _progress = null;
       _analysis = null;
       _jobId = null;
-      _pendingServiceIds = null;
       _error = null;
       _permissionDenied = false;
     });
@@ -89,7 +87,6 @@ class _ImportPageState extends ConsumerState<ImportPage> {
       _busy = true;
       _analysis = null;
       _jobId = null;
-      _pendingServiceIds = null;
       _error = null;
       _permissionDenied = false;
       _filter = _ImportFilter.all;
@@ -199,17 +196,9 @@ class _ImportPageState extends ConsumerState<ImportPage> {
       if (!_isCurrentAnalysis(generation)) {
         return;
       }
-      Set<String>? pendingServiceIds;
-      try {
-        pendingServiceIds = await repository.pendingServiceCandidateIds(jobId);
-      } catch (_) {
-        // Keep the original accounting visible if the persisted review count
-        // cannot be read; never guess the number of pending items.
-      }
       if (!_isCurrentAnalysis(generation)) return;
       setState(() {
         _jobId = jobId;
-        _pendingServiceIds = pendingServiceIds;
         _busy = false;
       });
       ref.invalidate(importJobsProvider);
@@ -226,8 +215,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         _step = 0;
         _analysis = null;
         _jobId = null;
-        _pendingServiceIds = null;
-        _error = error is ImportAnalysisCancelled ? null : _friendlyError(error);
+          _error = error is ImportAnalysisCancelled ? null : _friendlyError(error);
         _progress = null;
       });
     }
