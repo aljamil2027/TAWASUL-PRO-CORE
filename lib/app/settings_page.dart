@@ -2,7 +2,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app_providers.dart';
-import '../core/backup/backup_coordinator.dart';
 import '../core/identity/identity_models.dart';
 import '../core/theme/trust_visual.dart';
 import '../core/ui/app_copy.dart';
@@ -10,19 +9,14 @@ import '../core/ui/ltr_text.dart';
 import '../features/classification/presentation/classification_workshop_page.dart';
 import '../features/import/presentation/import_page.dart';
 import '../features/triage/presentation/number_triage_page.dart';
-import 'settings_backup_section.dart';
 
 class SettingsPage extends ConsumerWidget {
   final bool encryptedHeader;
   final ValueChanged<Locale> onLanguageChanged;
-  final BackupExporter? backupExporter;
-  final BackupRestoreActions? restoreActions;
 
   const SettingsPage({
     required this.encryptedHeader,
     required this.onLanguageChanged,
-    this.backupExporter,
-    this.restoreActions,
     super.key,
   });
 
@@ -196,7 +190,19 @@ class SettingsPage extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 12),
-          SettingsBackupSection(exportBackup: backupExporter, restoreActions: restoreActions),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.backup_outlined),
+              title: Text(tr(context, 'النسخ الاحتياطي والاستعادة', 'Backup & restore')),
+              subtitle: Text(
+                tr(
+                  context,
+                  'نسخ مشفرة قابلة للتحقق، وليست ملفات قاعدة بيانات مكشوفة.',
+                  'Uses verifiable encrypted backups, never exposed SQLite files.',
+                ),
+              ),
+            ),
+          ),
           const SizedBox(height: 12),
           Text(
             tr(context, 'تواصل برو — الإصدار 0.3.1', 'TAWASUL PRO — version 0.3.1'),
