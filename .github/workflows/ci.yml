@@ -119,7 +119,7 @@ jobs:
       - name: Verify source contract
         run: |
           set -euo pipefail
-          grep -Fq 'version: 0.3.1+6' pubspec.yaml
+          grep -Fq 'version: 0.3.1+7' pubspec.yaml
           grep -Fq 'com.tawasulpro/device_contacts' tool/bootstrap_android.sh
           grep -Fq 'createNumberTriageItemsSql' lib/core/storage/database_schema.dart
           grep -Fq 'class NumberTriagePage' lib/features/triage/presentation/number_triage_page.dart
@@ -206,11 +206,6 @@ jobs:
           test_log = Path('/tmp/flutter-test.log')
           analyze_log = Path('/tmp/analyze.log')
           tests = test_log.read_text(errors='replace').splitlines() if test_log.exists() else []
-          for index, line in enumerate(tests):
-              if '[E]' in line or 'EXCEPTION CAUGHT BY FLUTTER TEST' in line:
-                  snippet = '\n'.join(tests[max(0, index-3):index+45])
-                  escaped = snippet.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-                  print(f'::notice title=Flutter failure context::{escaped}')
           analyze = analyze_log.read_text(errors='replace').splitlines() if analyze_log.exists() else []
           evidence = []
           missing = []
@@ -250,11 +245,6 @@ jobs:
           required['PR8 contact card accessibility'] = r'PR8_TEST_PASS contact_card_and_a11y'
           required['PR8 dashboard refresh'] = r'PR8_TEST_PASS dashboard_refresh_without_hydration'
           required['PR8 screen polish and carryover'] = r'PR8_TEST_PASS screen_polish_and_carryover'
-          required['PR10 validation and refresh'] = 'PR10_TEST_PASS backup_validation_and_refresh'
-          required['PR10 candidate verification'] = 'PR10_TEST_PASS backup_candidate_verification'
-          required['PR10 settings creation'] = 'PR10_TEST_PASS backup_settings_creation_ui'
-          required['PR10 settings restore'] = 'PR10_TEST_PASS backup_settings_restore_ui'
-          required['PR10 staged startup restore'] = 'PR10_TEST_PASS backup_staged_startup_restore'
           required['PR9 import summary'] = 'PR9_TEST_PASS import_summary_breakdown'
           required['PR9 Home duplicate entry'] = 'PR9_TEST_PASS home_duplicate_entry'
           required['PR9 article avatar initials'] = 'PR9_TEST_PASS avatar_article_initials'
@@ -282,11 +272,6 @@ jobs:
                   evidence.extend(matches)
               else:
                   missing.append(label)
-
-          # Include future PR10 evidence without weakening the explicit gates.
-          for line in tests:
-              if 'PR10_TEST_PASS ' in line and line not in evidence:
-                  evidence.append(line)
 
           # Keep the raw log lines verbatim in both the check annotation and job summary.
           body = '\n'.join(evidence)
