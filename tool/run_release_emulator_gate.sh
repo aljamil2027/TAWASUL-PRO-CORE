@@ -100,14 +100,24 @@ find_sdk_tool() {
   command -v "$tool_name"
 }
 
+current_stage='init'
+error_emitted=0
+last_err_line=0
+
 emit_error_annotation() {
   local title="$1"
-  local body="$2"
+  local body="${2:-}"
+  error_emitted=1
+  if [[ -z "$body" ]]; then
+    body="(no diagnostic output; stage=${current_stage})"
+  fi
   body="$(printf '%s' "$body" | python3 -c '
 import re, sys
 text = sys.stdin.read()
 lines = [l for l in text.splitlines() if "password" not in l.lower() and "-----begin" not in l.lower() and "BEGIN " not in l]
 joined = "\n".join(lines[-50:])
+if not joined.strip():
+    joined = "(empty after sanitization)"
 if len(joined) > 6000:
     joined = joined[-6000:]
 print(joined.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"), end="")
@@ -210,12 +220,29 @@ emulator_log="${TMPDIR:-/tmp}/tawasul-gate-emulator.log"
 rm -f "$emulator_log"
 emulator_pid=''
 cleanup() {
-  "$adb" -s "$serial" emu kill >/dev/null 2>&1 || true
+  local rc=$?
+  set +e
+  if [[ "$rc" -ne 0 && "$error_emitted" -eq 0 ]]; then
+    local summary_text='(none)'
+    if [[ -n "$summary_out" && -f "$summary_out" ]]; then
+      summary_text="$(cat "$summary_out" 2>/dev/null || echo '(unreadable)')"
+    fi
+    local dev_text='(adb unavailable)'
+    if [[ -n "${adb:-}" ]]; then
+      dev_text="$(timeout 10s "$adb" devices -l 2>&1 | tr -d '\r' || echo '(adb devices failed)')"
+    fi
+    emit_error_annotation "Release emulator gate exited ${rc}" \
+      "stage=${current_stage} line=${last_err_line} rc=${rc}"$'\n'"summary:"$'\n'"${summary_text}"$'\n'"adb_devices:"$'\n'"${dev_text}"
+  fi
+  if [[ -n "${adb:-}" ]]; then
+    timeout 10s "$adb" -s "$serial" emu kill >/dev/null 2>&1 || true
+  fi
   if [[ -n "$emulator_pid" ]]; then
     kill "$emulator_pid" >/dev/null 2>&1 || true
     wait "$emulator_pid" >/dev/null 2>&1 || true
   fi
 }
+trap 'last_err_line=$LINENO' ERR
 trap cleanup EXIT
 
 "$emulator" \
@@ -321,7 +348,12 @@ install_apk() {
       attempt=$((attempt + 1))
       continue
     fi
-    emit_error_annotation "APK install failed (${label})" "$(cat "$install_log")"
+    local fail_body
+    fail_body="$(cat "$install_log" 2>/dev/null || true)"
+    if [[ -z "${fail_body//[$' \t\r\n']/}" ]]; then
+      fail_body="status=${status} (empty install log)"$'\n'"$(timeout 10s "$adb" devices -l 2>&1 | tr -d '\r' || true)"
+    fi
+    emit_error_annotation "APK install failed (${label})" "$fail_body"
     return "$status"
   done
 }
@@ -548,24 +580,61 @@ launch_and_verify_home() {
 }
 
 ensure_adb_root() {
-  local uid
-  uid="$("$adb" -s "$serial" shell id -u 2>/dev/null | tr -d '\r' || true)"
+  local uid root_out state elapsed start_ts devs
+  uid="$(timeout 10s "$adb" -s "$serial" shell id -u 2>/dev/null | tr -d '\r' || true)"
   if [[ "$uid" == '0' ]]; then
     return 0
   fi
   echo 'Enabling adb root on non-Play Google-APIs emulator...'
-  "$adb" -s "$serial" root
-  sleep 2
-  timeout --foreground --kill-after=10s 60s "$adb" -s "$serial" wait-for-device
-  for _ in $(seq 1 20); do
-    uid="$("$adb" -s "$serial" shell id -u 2>/dev/null | tr -d '\r' || true)"
-    if [[ "$uid" == '0' ]]; then
-      echo 'adb root active (uid=0).'
-      return 0
+  set +e
+  root_out="$(timeout --foreground --kill-after=5s 30s "$adb" -s "$serial" root 2>&1 | tr -d '\r')"
+  set -e
+  echo "adb root output: ${root_out}"
+  if grep -Eiq 'cannot run as root' <<<"$root_out"; then
+    emit_error_annotation 'adb root unavailable' "output=${root_out}"
+    return 1
+  fi
+  sleep 3
+  start_ts=$SECONDS
+  local did_reconnect_30=0 did_reconnect_60=0 did_restart_90=0 did_reconnect_120=0 did_reconnect_150=0
+  while (( SECONDS - start_ts < 180 )); do
+    elapsed=$((SECONDS - start_ts))
+    state="$(timeout 10s "$adb" -s "$serial" get-state 2>/dev/null | tr -d '\r' || true)"
+    if [[ "$state" == 'device' ]]; then
+      uid="$(timeout 10s "$adb" -s "$serial" shell id -u 2>/dev/null | tr -d '\r' || true)"
+      if [[ "$uid" == '0' ]]; then
+        echo "adb root active (uid=0) after ${elapsed}s."
+        return 0
+      fi
+    else
+      if (( elapsed >= 30 && did_reconnect_30 == 0 )); then
+        did_reconnect_30=1
+        echo "[adb root +${elapsed}s] state=${state:-none}; running adb reconnect offline..."
+        timeout 15s "$adb" reconnect offline >/dev/null 2>&1 || true
+      elif (( elapsed >= 60 && did_reconnect_60 == 0 )); then
+        did_reconnect_60=1
+        echo "[adb root +${elapsed}s] state=${state:-none}; running adb reconnect offline..."
+        timeout 15s "$adb" reconnect offline >/dev/null 2>&1 || true
+      elif (( elapsed >= 90 && did_restart_90 == 0 )); then
+        did_restart_90=1
+        echo "[adb root +${elapsed}s] state=${state:-none}; restarting adb server..."
+        timeout 15s "$adb" kill-server >/dev/null 2>&1 || true
+        timeout 15s "$adb" start-server >/dev/null 2>&1 || true
+      elif (( elapsed >= 120 && did_reconnect_120 == 0 )); then
+        did_reconnect_120=1
+        echo "[adb root +${elapsed}s] state=${state:-none}; running adb reconnect offline..."
+        timeout 15s "$adb" reconnect offline >/dev/null 2>&1 || true
+      elif (( elapsed >= 150 && did_reconnect_150 == 0 )); then
+        did_reconnect_150=1
+        echo "[adb root +${elapsed}s] state=${state:-none}; running adb reconnect offline..."
+        timeout 15s "$adb" reconnect offline >/dev/null 2>&1 || true
+      fi
     fi
-    sleep 1
+    sleep 3
   done
-  emit_error_annotation 'adb root failed' "Expected uid=0 after adb root, got uid=${uid:-unknown}"
+  devs="$(timeout 10s "$adb" devices -l 2>&1 | tr -d '\r' || true)"
+  emit_error_annotation 'adb root failed' \
+    "Expected uid=0 after adb root within 180s. root_out=${root_out:-empty} state=${state:-none} uid=${uid:-unknown}"$'\n'"adb_devices:"$'\n'"${devs}"
   return 1
 }
 
@@ -615,14 +684,18 @@ PYHDR
 }
 
 # A.1: Clean install release smoke test on candidate APK.
+current_stage='clean_uninstall'
 "$adb" -s "$serial" uninstall "$package" >/dev/null 2>&1 || true
+current_stage='clean_install'
 install_apk 'candidate-clean' "$candidate_apk" 'fresh'
+current_stage='clean_launch'
 launch_and_verify_home 'clean'
 record_summary 'RELEASE_SMOKE clean=ok'
 
 # A.2: In-place upgrade test (baseline -> adb install -r candidate).
 if [[ -n "$baseline_apk" ]]; then
   echo '=== Starting A.2 in-place upgrade test ==='
+  current_stage='baseline_uninstall'
   "$adb" -s "$serial" shell am force-stop "$package" >/dev/null 2>&1 || true
   "$adb" -s "$serial" uninstall "$package"
   remaining_pkg="$("$adb" -s "$serial" shell pm path "$package" 2>/dev/null | tr -d '\r' || true)"
@@ -631,21 +704,29 @@ if [[ -n "$baseline_apk" ]]; then
     exit 1
   fi
 
+  current_stage='baseline_install'
   install_apk 'baseline' "$baseline_apk" 'fresh'
+  current_stage='baseline_launch'
   launch_and_verify_home 'baseline'
   "$adb" -s "$serial" shell am force-stop "$package"
   sleep 2
 
+  current_stage='pre_upgrade_root'
   ensure_adb_root
+  current_stage='pre_upgrade_db'
   pre_info="$(inspect_encrypted_db 'pre_upgrade')"
   read -r pre_size pre_header_sha256 <<< "$pre_info"
 
+  current_stage='upgrade_install'
   install_apk 'candidate-upgrade' "$candidate_apk" 'replace'
+  current_stage='upgrade_launch'
   launch_and_verify_home 'upgrade_candidate'
   "$adb" -s "$serial" shell am force-stop "$package"
   sleep 2
 
+  current_stage='post_upgrade_root'
   ensure_adb_root
+  current_stage='post_upgrade_db'
   post_info="$(inspect_encrypted_db 'post_upgrade')"
   read -r post_size post_header_sha256 <<< "$post_info"
 
@@ -658,3 +739,4 @@ if [[ -n "$baseline_apk" ]]; then
   record_summary "UPGRADE_DB file=${db_file_name} pre_size=${pre_size} post_size=${post_size} header_sha256=${post_header_sha256} plaintext_header=false"
   record_summary 'UPGRADE_TEST signer_same=true db_preserved=true home_reached=true'
 fi
+current_stage='done'
