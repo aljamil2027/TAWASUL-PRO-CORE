@@ -26,6 +26,9 @@ void main() {
 final startupProvider = FutureProvider<StartupSnapshot>(
   (ref) async {
     final databaseState = ref.watch(encryptedDatabaseProvider);
+    if (databaseState.isLoading) {
+      return Completer<StartupSnapshot>().future;
+    }
     final EncryptedDatabase database;
     switch (databaseState) {
       case AsyncData<EncryptedDatabase>(:final value):
