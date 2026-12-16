@@ -22,6 +22,8 @@ coverage/
 key.properties
 *.pem
 *.p12
+*.b64
+android/key.properties
 *.pfx
 *.crt
 *.cer
