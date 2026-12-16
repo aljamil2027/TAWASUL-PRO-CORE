@@ -303,6 +303,8 @@ sleep 10
 "$adb" -s "$serial" shell settings put global window_animation_scale 0
 "$adb" -s "$serial" shell settings put global transition_animation_scale 0
 "$adb" -s "$serial" shell settings put global animator_duration_scale 0
+"$adb" -s "$serial" shell settings put global verifier_verify_adb_installs 0 >/dev/null 2>&1 || true
+"$adb" -s "$serial" shell settings put global package_verifier_enable 0 >/dev/null 2>&1 || true
 "$adb" -s "$serial" shell svc power stayon true >/dev/null 2>&1 || true
 "$adb" -s "$serial" shell wm dismiss-keyguard >/dev/null 2>&1 || true
 "$adb" -s "$serial" shell input keyevent 82 >/dev/null 2>&1 || true
@@ -326,14 +328,19 @@ install_apk() {
   local max_attempts=2
   local status=0
 
+  local apk_bytes
+  apk_bytes="$(wc -c < "$apk_path" | tr -d ' ')"
+
   while [[ "$attempt" -le "$max_attempts" ]]; do
     rm -f "$install_log"
-    echo "Installing ${label} APK (${mode}, attempt ${attempt}/${max_attempts})..."
+    echo "Installing ${label} APK (${mode}, bytes=${apk_bytes}, attempt ${attempt}/${max_attempts})..."
+    # Use --no-streaming (push then pm install) to avoid API 29 streamed-install
+    # deadlocks when system_server/installd is busy under software emulation.
     set +e
     if [[ "$mode" == 'replace' ]]; then
-      timeout --foreground --kill-after=15s 300s "$adb" -s "$serial" install -r "$apk_path" >"$install_log" 2>&1
+      timeout --foreground --kill-after=15s 240s "$adb" -s "$serial" install -r --no-streaming "$apk_path" >"$install_log" 2>&1
     else
-      timeout --foreground --kill-after=15s 300s "$adb" -s "$serial" install "$apk_path" >"$install_log" 2>&1
+      timeout --foreground --kill-after=15s 240s "$adb" -s "$serial" install --no-streaming "$apk_path" >"$install_log" 2>&1
     fi
     status=$?
     set -e
@@ -342,17 +349,24 @@ install_apk() {
       return 0
     fi
     if [[ "$attempt" -lt "$max_attempts" ]] \
-      && grep -Eiq 'Can.t find service: package|Failure calling service package|Broken pipe|closed|device offline' "$install_log"; then
-      echo "Transient install error for ${label}; retrying after 10s..." >&2
-      sleep 10
+      && { [[ "$status" -eq 124 ]] || grep -Eiq 'Can.t find service: package|Failure calling service package|Broken pipe|closed|device offline' "$install_log"; }; then
+      echo "Transient install error (status=${status}) for ${label}; retrying after 15s..." >&2
+      timeout 15s "$adb" reconnect offline >/dev/null 2>&1 || true
+      sleep 15
       attempt=$((attempt + 1))
       continue
     fi
-    local fail_body
+    local fail_body pm_log
     fail_body="$(cat "$install_log" 2>/dev/null || true)"
     if [[ -z "${fail_body//[$' \t\r\n']/}" ]]; then
-      fail_body="status=${status} (empty install log)"$'\n'"$(timeout 10s "$adb" devices -l 2>&1 | tr -d '\r' || true)"
+      fail_body="status=${status} bytes=${apk_bytes} (empty install log)"
+    else
+      fail_body="status=${status} bytes=${apk_bytes}"$'\n'"${fail_body}"
     fi
+    fail_body+=$'\n'"--- adb devices ---"$'\n'"$(timeout 10s "$adb" devices -l 2>&1 | tr -d '\r' || true)"
+    fail_body+=$'\n'"--- df ---"$'\n'"$(timeout 10s "$adb" -s "$serial" shell df -h /data /data/local/tmp 2>&1 | tr -d '\r' || true)"
+    pm_log="$(timeout 10s "$adb" -s "$serial" logcat -d -v brief 2>/dev/null | grep -iE 'PackageManager|PackageInstaller|installd|Verifier|SystemServer|Fatal|ANR in' | tail -n 25 || true)"
+    fail_body+=$'\n'"--- install logcat ---"$'\n'"${pm_log:-(none)}"
     emit_error_annotation "APK install failed (${label})" "$fail_body"
     return "$status"
   done
