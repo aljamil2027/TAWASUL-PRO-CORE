@@ -50,6 +50,97 @@ for name in ('android/app/build.gradle.kts', 'android/app/build.gradle'):
     text = text.replace('minSdkVersion flutter.minSdkVersion', 'minSdkVersion 29')
     text = text.replace('compileSdk = flutter.compileSdkVersion', 'compileSdk = 36')
     text = text.replace('compileSdkVersion flutter.compileSdkVersion', 'compileSdkVersion 36')
+    # Patch only the generated release build type. Reject unfamiliar templates
+    # instead of silently retaining Flutter's debug signing configuration.
+    signing_marker = '// TAWASUL permanent release signing'
+    if signing_marker not in text:
+        if name.endswith('.kts'):
+            preamble = """// TAWASUL permanent release signing
+val tawasulProperties = Properties()
+val tawasulPropertiesFile = rootProject.file("key.properties")
+if (tawasulPropertiesFile.isFile) {
+    tawasulPropertiesFile.inputStream().use { tawasulProperties.load(it) }
+}
+fun tawasulValue(envName: String, propertyName: String): String? =
+    (System.getenv(envName)?.takeIf { it.isNotBlank() }
+        ?: tawasulProperties.getProperty(propertyName)?.takeIf { it.isNotBlank() })
+val tawasulStore = tawasulValue("TAWASUL_RELEASE_KEYSTORE_PATH", "storeFile")
+val tawasulAlias = tawasulValue("TAWASUL_RELEASE_KEYSTORE_ALIAS", "keyAlias")
+val tawasulStorePassword = tawasulValue("TAWASUL_RELEASE_STORE_PASSWORD", "storePassword")
+val tawasulKeyPassword = tawasulValue("TAWASUL_RELEASE_KEY_PASSWORD", "keyPassword")
+if (tawasulStorePassword != null && tawasulKeyPassword != null && tawasulStorePassword != tawasulKeyPassword) {
+    throw GradleException("PKCS12 store password and key password must match.")
+}
+gradle.taskGraph.whenReady {
+    if (allTasks.any { it.name.contains("release", ignoreCase = true) }) {
+        if (listOf(tawasulStore, tawasulAlias, tawasulStorePassword, tawasulKeyPassword).any { it == null })
+            throw GradleException("Release signing requires keystore path, alias, store password and key password.")
+        if (!rootProject.file(tawasulStore!!).isFile)
+            throw GradleException("Release signing keystore file is missing.")
+    }
+}
+
+"""
+            config = """    signingConfigs {
+        create("release") {
+            storeType = "pkcs12"
+            if (tawasulStore != null) storeFile = rootProject.file(tawasulStore)
+            keyAlias = tawasulAlias
+            storePassword = tawasulStorePassword
+            keyPassword = tawasulKeyPassword
+        }
+    }
+"""
+            assignment = 'signingConfig = signingConfigs.getByName("release")'
+        else:
+            preamble = """// TAWASUL permanent release signing
+ def tawasulProperties = new java.util.Properties()
+ def tawasulPropertiesFile = rootProject.file('key.properties')
+ if (tawasulPropertiesFile.isFile()) tawasulPropertiesFile.withInputStream { tawasulProperties.load(it) }
+ def tawasulValue = { envName, propertyName ->
+     def value = System.getenv(envName)
+     value?.trim() ? value : (tawasulProperties.getProperty(propertyName)?.trim() ? tawasulProperties.getProperty(propertyName) : null)
+ }
+ def tawasulStore = tawasulValue('TAWASUL_RELEASE_KEYSTORE_PATH', 'storeFile')
+ def tawasulAlias = tawasulValue('TAWASUL_RELEASE_KEYSTORE_ALIAS', 'keyAlias')
+ def tawasulStorePassword = tawasulValue('TAWASUL_RELEASE_STORE_PASSWORD', 'storePassword')
+ def tawasulKeyPassword = tawasulValue('TAWASUL_RELEASE_KEY_PASSWORD', 'keyPassword')
+ if (tawasulStorePassword != null && tawasulKeyPassword != null && tawasulStorePassword != tawasulKeyPassword)
+     throw new GradleException('PKCS12 store password and key password must match.')
+ gradle.taskGraph.whenReady { graph ->
+     if (graph.allTasks.any { it.name.toLowerCase(java.util.Locale.ROOT).contains('release') }) {
+         if ([tawasulStore, tawasulAlias, tawasulStorePassword, tawasulKeyPassword].any { it == null })
+             throw new GradleException('Release signing requires keystore path, alias, store password and key password.')
+         if (!rootProject.file(tawasulStore).isFile())
+             throw new GradleException('Release signing keystore file is missing.')
+     }
+ }
+
+"""
+            config = """    signingConfigs {
+        create('release') {
+            storeType = 'pkcs12'
+            if (tawasulStore != null) storeFile = rootProject.file(tawasulStore)
+            keyAlias = tawasulAlias
+            storePassword = tawasulStorePassword
+            keyPassword = tawasulKeyPassword
+        }
+    }
+"""
+            assignment = 'signingConfig signingConfigs.release'
+        if name.endswith('.kts'):
+            text = 'import java.util.Properties\n\n' + text
+        if text.count('android {') != 1 or not re.search(r'(?m)^\s*buildTypes\s*\{', text):
+            raise SystemExit(f'Unrecognized Android Gradle template: {name}')
+        text = text.replace('android {', preamble + 'android {\n' + config, 1)
+        # Replace the template's signing assignment, or add it if absent.
+        release = re.search(r'(?m)^(        release \{\n)(.*?)(?=^        \})', text, re.DOTALL)
+        if not release:
+            raise SystemExit(f'No recognizable release build type in {name}')
+        body = release.group(2)
+        body = re.sub(r'(?m)^\s*signingConfig\s*(?:=\s*)?[^\n]*\n', '', body)
+        body = '            ' + assignment + '\n' + body
+        text = text[:release.start(2)] + body + text[release.end(2):]
     if name.endswith('.kts') and 'proguard-rules.pro' not in text:
         text = text.replace(
             '        release {\n',
