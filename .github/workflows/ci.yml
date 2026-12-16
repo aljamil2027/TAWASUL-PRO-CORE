@@ -425,11 +425,18 @@ jobs:
           import os
           import re
           output = os.environ['APK_SIGNER_OUTPUT']
-          digests = re.findall(r'^Signer #(\d+) certificate SHA-256 digest: (.+)$', output, re.MULTILINE)
-          if len(digests) != 1 or digests[0][0] != '1':
-              raise SystemExit('Expected exactly one APK signer SHA-256 digest.')
-          digest = digests[0][1].strip().lower().replace(':', '')
-          if digest != '44c9d67696f55b10b7359d6e62d6e6a0baa8b7d8b0b051b77269e30c4b5cee1a':
+          if not re.search(r'^Verifies\s*$', output, re.MULTILINE):
+              raise SystemExit('APK signature verification did not report Verifies.')
+          signer_counts = re.findall(r'^Number of signers:[ \t]*(.*)$', output, re.MULTILINE)
+          if any(count.strip() != '1' for count in signer_counts):
+              raise SystemExit('Expected exactly one APK signer.')
+          digests = re.findall(
+              r'^(?:(?:V\d+(?:\.\d+)?\s+)?Signer(?:\s+#\d+)?:?)\s+certificate SHA-256 digest:\s*([0-9a-fA-F:]+)\s*$',
+              output, re.MULTILINE,
+          )
+          if not digests:
+              raise SystemExit('Expected at least one APK signer certificate SHA-256 digest.')
+          if any(digest.strip().lower().replace(':', '') != '44c9d67696f55b10b7359d6e62d6e6a0baa8b7d8b0b051b77269e30c4b5cee1a' for digest in digests):
               raise SystemExit('APK signer SHA-256 digest does not match the pinned certificate.')
           PYVERIFY
           done
