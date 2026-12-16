@@ -267,6 +267,13 @@ jobs:
           required['PR9 Signal phone link fallback'] = 'PR9_TEST_PASS signal_phone_link_fallback'
           for label in ('tokens_contrast', 'trust_and_categories', 'avatar_and_western_digits'):
               required['PR8 ' + label] = 'PR8_TEST_PASS ' + label
+          for label in (
+              'startup_stages_and_no_english',
+              'startup_copy_code',
+              'startup_retry_reruns',
+              'startup_stage_mapping_and_disposal',
+          ):
+              required['PR13 ' + label] = 'PR13_TEST_PASS ' + label
           required['PR7 clean install'] = 'PR7_CLEAN_INSTALL_IMPORT created=4280 skipped=39 review=14 sourceRows=4333 invariant=true'
           required['PR7 recovery invariant'] = 'PR7_RECOVERY_REIMPORT created=373 skipped=3946 review=14 sourceRows=4333 invariant=true'
           for label, pattern in required.items():
