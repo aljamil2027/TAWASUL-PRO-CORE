@@ -135,7 +135,7 @@ jobs:
       - name: Verify source contract
         run: |
           set -euo pipefail
-          grep -Fq 'version: 0.3.1+8' pubspec.yaml
+          grep -Fq 'version: 0.3.1+9' pubspec.yaml
           grep -Fq 'com.tawasulpro/device_contacts' tool/bootstrap_android.sh
           grep -Fq 'createNumberTriageItemsSql' lib/core/storage/database_schema.dart
           grep -Fq 'class NumberTriagePage' lib/features/triage/presentation/number_triage_page.dart
@@ -413,33 +413,24 @@ jobs:
       - name: Verify release APK signer
         run: |
           set -euo pipefail
-          apksigner="$(find "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1)"
-          test -x "$apksigner"
           shopt -s nullglob
           apks=(build/app/outputs/flutter-apk/*release*.apk)
           (( ${#apks[@]} > 0 ))
+          notice_file=/tmp/tawasul-arm64-verify-notice.txt
+          rm -f "$notice_file"
           for apk in "${apks[@]}"; do
-            output="$("$apksigner" verify --verbose --print-certs "$apk")"
-            printf '%s\n' "$output"
-            APK_SIGNER_OUTPUT="$output" python3 - <<'PYVERIFY'
-          import os
-          import re
-          output = os.environ['APK_SIGNER_OUTPUT']
-          if not re.search(r'^Verifies\s*$', output, re.MULTILINE):
-              raise SystemExit('APK signature verification did not report Verifies.')
-          signer_counts = re.findall(r'^Number of signers:[ \t]*(.*)$', output, re.MULTILINE)
-          if any(count.strip() != '1' for count in signer_counts):
-              raise SystemExit('Expected exactly one APK signer.')
-          digests = re.findall(
-              r'^(?:(?:V\d+(?:\.\d+)?\s+)?Signer(?:\s+#\d+)?:?)\s+certificate SHA-256 digest:\s*([0-9a-fA-F:]+)\s*$',
-              output, re.MULTILINE,
-          )
-          if not digests:
-              raise SystemExit('Expected at least one APK signer certificate SHA-256 digest.')
-          if any(digest.strip().lower().replace(':', '') != '44c9d67696f55b10b7359d6e62d6e6a0baa8b7d8b0b051b77269e30c4b5cee1a' for digest in digests):
-              raise SystemExit('APK signer SHA-256 digest does not match the pinned certificate.')
-          PYVERIFY
+            python3 tool/verify_release_apk.py \
+              --apk "$apk" \
+              --required-lib lib/arm64-v8a/libsqlcipher.so \
+              --expected-sha256 44c9d67696f55b10b7359d6e62d6e6a0baa8b7d8b0b051b77269e30c4b5cee1a \
+              --label arm64 \
+              --notice-out "$notice_file"
           done
+          body="$(cat "$notice_file")"
+          escaped=${body//'%'/'%25'}
+          escaped=${escaped//$'\r'/'%0D'}
+          escaped=${escaped//$'\n'/'%0A'}
+          echo "::notice title=Release arm64 APK verification::${escaped}"
 
       - name: Remove release keystore
         if: always()
@@ -539,6 +530,194 @@ jobs:
           name: tawasul-pro-release-arm64-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+
+  release_emulator_gate:
+    name: "Release emulator gate: x86_64 smoke and in-place upgrade"
+    if: >
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && 2 || 1 }}
+
+      - name: Determine gate scope and baseline
+        id: gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == 'pull_request' ]]; then
+            git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+            baseline_sha="$(git rev-parse "refs/remotes/origin/${BASE_REF}")"
+            echo "baseline_sha=${baseline_sha}" >> "$GITHUB_OUTPUT"
+            changed="$(git diff --name-only "$baseline_sha" HEAD)"
+            printf 'Changed files vs %s (%s):\n%s\n' "origin/${BASE_REF}" "$baseline_sha" "$changed"
+            if printf '%s\n' "$changed" | grep -Eq '^(lib/|tool/|\.github/workflows/|pubspec\.yaml$)'; then
+              echo 'should_run=true' >> "$GITHUB_OUTPUT"
+            else
+              echo 'should_run=false' >> "$GITHUB_OUTPUT"
+              echo '::notice title=Release emulator gate::Skipped (no changes under lib/, tool/, .github/workflows/, or pubspec.yaml).'
+            fi
+          else
+            git rev-parse --verify HEAD~1 >/dev/null
+            baseline_sha="$(git rev-parse HEAD~1)"
+            echo "baseline_sha=${baseline_sha}" >> "$GITHUB_OUTPUT"
+            echo 'should_run=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check release signing secrets
+        if: steps.gate.outputs.should_run == 'true'
+        env:
+          TAWASUL_RELEASE_KEYSTORE_B64: ${{ secrets.TAWASUL_RELEASE_KEYSTORE_B64 }}
+          TAWASUL_RELEASE_KEYSTORE_ALIAS: ${{ secrets.TAWASUL_RELEASE_KEYSTORE_ALIAS }}
+          TAWASUL_RELEASE_STORE_PASSWORD: ${{ secrets.TAWASUL_RELEASE_STORE_PASSWORD }}
+          TAWASUL_RELEASE_KEY_PASSWORD: ${{ secrets.TAWASUL_RELEASE_KEY_PASSWORD }}
+        run: |
+          missing=0
+          for name in TAWASUL_RELEASE_KEYSTORE_B64 TAWASUL_RELEASE_KEYSTORE_ALIAS TAWASUL_RELEASE_STORE_PASSWORD TAWASUL_RELEASE_KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "$name"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - name: Reclaim runner disk for emulator
+        if: steps.gate.outputs.should_run == 'true'
+        run: |
+          set -euo pipefail
+          for path in \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/.ghcup \
+            /usr/share/swift \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/lib/android/sdk/system-images; do
+            if [[ -e "$path" ]]; then
+              sudo rm -rf "$path"
+            fi
+          done
+          df -h "$HOME" /
+
+      - name: Install Flutter
+        if: steps.gate.outputs.should_run == 'true'
+        uses: subosito/flutter-action@v2.23.0
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+          cache: true
+
+      - name: Configure Gradle cache
+        if: steps.gate.outputs.should_run == 'true'
+        uses: gradle/actions/setup-gradle@v6.4.1
+
+      - name: Bootstrap candidate Android host
+        if: steps.gate.outputs.should_run == 'true'
+        run: ./tool/bootstrap_android.sh
+
+      - name: Resolve candidate packages
+        if: steps.gate.outputs.should_run == 'true'
+        run: flutter pub get
+
+      - name: Align resolved Android plugin compile SDK
+        if: steps.gate.outputs.should_run == 'true'
+        run: ./tool/align_android_compile_sdk.sh
+
+      - name: Decode release keystore
+        if: steps.gate.outputs.should_run == 'true'
+        env:
+          TAWASUL_RELEASE_KEYSTORE_B64: ${{ secrets.TAWASUL_RELEASE_KEYSTORE_B64 }}
+          TAWASUL_RELEASE_KEYSTORE_PATH: ${{ runner.temp }}/tawasul-pro-release.p12
+        run: |
+          umask 077
+          printf '%s' "$TAWASUL_RELEASE_KEYSTORE_B64" | base64 --decode > "$TAWASUL_RELEASE_KEYSTORE_PATH"
+
+      - name: Build candidate release APK (x86_64)
+        if: steps.gate.outputs.should_run == 'true'
+        env:
+          TAWASUL_RELEASE_KEYSTORE_PATH: ${{ runner.temp }}/tawasul-pro-release.p12
+          TAWASUL_RELEASE_KEYSTORE_ALIAS: ${{ secrets.TAWASUL_RELEASE_KEYSTORE_ALIAS }}
+          TAWASUL_RELEASE_STORE_PASSWORD: ${{ secrets.TAWASUL_RELEASE_STORE_PASSWORD }}
+          TAWASUL_RELEASE_KEY_PASSWORD: ${{ secrets.TAWASUL_RELEASE_KEY_PASSWORD }}
+          APK_OUT_DIR: ${{ runner.temp }}/tawasul-gate-apks
+        run: |
+          set -euo pipefail
+          mkdir -p "$APK_OUT_DIR"
+          python3 tool/build_release_apk.py --target-platform android-x64 --label candidate-x86_64
+          cp build/app/outputs/flutter-apk/app-release.apk "$APK_OUT_DIR/candidate-release-x86_64.apk"
+
+      - name: Remove release keystore before emulator run
+        if: always() && steps.gate.outputs.should_run == 'true'
+        env:
+          TAWASUL_RELEASE_KEYSTORE_PATH: ${{ runner.temp }}/tawasul-pro-release.p12
+        run: rm -f -- "$TAWASUL_RELEASE_KEYSTORE_PATH"
+
+      - name: Verify candidate x86_64 APK signer and SQLCipher library
+        if: steps.gate.outputs.should_run == 'true'
+        env:
+          APK_OUT_DIR: ${{ runner.temp }}/tawasul-gate-apks
+        run: |
+          set -euo pipefail
+          notice_file=/tmp/tawasul-x64-verify-notice.txt
+          rm -f "$notice_file"
+          python3 tool/verify_release_apk.py \
+            --apk "$APK_OUT_DIR/candidate-release-x86_64.apk" \
+            --required-lib lib/x86_64/libsqlcipher.so \
+            --expected-sha256 44c9d67696f55b10b7359d6e62d6e6a0baa8b7d8b0b051b77269e30c4b5cee1a \
+            --label candidate-x86_64 \
+            --digest-out /tmp/tawasul-candidate-digest.txt \
+            --notice-out "$notice_file"
+          python3 - <<'PYR8' >> "$notice_file"
+          from pathlib import Path
+          import re
+          hits = {'net.sqlcipher': 0, 'net.zetetic': 0, 'sqflite_sqlcipher': 0}
+          for root in (
+              Path('build/app/outputs/mapping/release'),
+              Path('build/app/intermediates/merged_proguard_rules'),
+              Path('android/app'),
+          ):
+              if not root.exists():
+                  continue
+              for item in root.rglob('*'):
+                  if item.is_file() and item.suffix in ('.pro', '.txt') and item.name not in ('mapping.txt', 'seeds.txt', 'usage.txt', 'resources.txt') and item.stat().st_size < 5_000_000:
+                      text = item.read_text(encoding='utf-8', errors='ignore')
+                      for key in hits:
+                          hits[key] += len(re.findall(re.escape(key), text))
+          print('R8_RULE_HITS ' + ' '.join(f'{k}={v}' for k, v in hits.items()))
+          PYR8
+          body="$(cat "$notice_file")"
+          escaped=${body//'%'/'%25'}
+          escaped=${escaped//$'\r'/'%0D'}
+          escaped=${escaped//$'\n'/'%0A'}
+          echo "::notice title=Release x86_64 APK verification::${escaped}"
+
+      - name: Run release emulator smoke gate
+        if: steps.gate.outputs.should_run == 'true'
+        env:
+          APK_OUT_DIR: ${{ runner.temp }}/tawasul-gate-apks
+        run: |
+          set -euo pipefail
+          summary_file=/tmp/tawasul-emulator-gate-summary.txt
+          rm -f "$summary_file"
+          ./tool/run_release_emulator_gate.sh \
+            --candidate-apk "$APK_OUT_DIR/candidate-release-x86_64.apk" \
+            --summary-out "$summary_file"
+          body="$(cat "$summary_file")"
+          escaped=${body//'%'/'%25'}
+          escaped=${escaped//$'\r'/'%0D'}
+          escaped=${escaped//$'\n'/'%0A'}
+          echo "::notice title=Release emulator gate evidence::${escaped}"
+
+      - name: Clean up temporary release APKs
+        if: always() && steps.gate.outputs.should_run == 'true'
+        env:
+          APK_OUT_DIR: ${{ runner.temp }}/tawasul-gate-apks
+        run: rm -rf -- "$APK_OUT_DIR"
 
   run_android_proof:
     name: Android SQLCipher migration and import proof
