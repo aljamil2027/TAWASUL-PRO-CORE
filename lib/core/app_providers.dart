@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../features/classification/data/classification_repository.dart';
@@ -16,16 +18,42 @@ import '../features/triage/domain/triage_models.dart';
 import 'dashboard/dashboard_decision_counts.dart';
 import 'identity/identity_models.dart';
 import 'settings/app_settings_repository.dart';
+import 'startup/startup_failure.dart';
 import 'storage/encrypted_database.dart';
 
-final encryptedDatabaseProvider = FutureProvider<EncryptedDatabase>((ref) async {
-  final database = EncryptedDatabase();
-  await database.open();
-  ref.onDispose(() {
-    database.close();
-  });
-  return database;
-});
+final encryptedDatabaseFactoryProvider = Provider<EncryptedDatabase Function()>(
+  (ref) => EncryptedDatabase.new,
+);
+
+final encryptedDatabaseProvider = FutureProvider<EncryptedDatabase>(
+  (ref) async {
+    final database = ref.watch(encryptedDatabaseFactoryProvider)();
+    var disposed = false;
+    ref.onDispose(() {
+      disposed = true;
+      unawaited(_closeDatabaseQuietly(database));
+    });
+    try {
+      await database.open();
+    } catch (_) {
+      await _closeDatabaseQuietly(database);
+      rethrow;
+    }
+    if (disposed) {
+      await _closeDatabaseQuietly(database);
+    }
+    return database;
+  },
+  retry: noStartupRetry,
+);
+
+Future<void> _closeDatabaseQuietly(EncryptedDatabase database) async {
+  try {
+    await database.close();
+  } catch (_) {
+    // Best-effort cleanup so close failures never mask the startup failure.
+  }
+}
 
 final appSettingsRepositoryProvider = FutureProvider<AppSettingsRepository>((ref) async {
   final database = await ref.watch(encryptedDatabaseProvider.future);
