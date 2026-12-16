@@ -5,20 +5,82 @@ import 'package:path/path.dart' as path;
 import 'package:sqflite_sqlcipher/sqflite.dart' as sqlcipher;
 
 import '../security/key_manager.dart';
+import '../startup/startup_failure.dart';
 import 'database_schema.dart';
 import 'encrypted_backup.dart';
+
+typedef DatabasesPathLoader = Future<String> Function();
+typedef RestoreMarkersHook = Future<void> Function(String databasePath);
+typedef PendingRestoreHook = Future<void> Function(
+  String databasePath,
+  String key,
+);
+typedef EncryptedDatabaseOpener = Future<sqlcipher.Database> Function(
+  String databasePath, {
+  required String password,
+  required int version,
+  required Future<void> Function(sqlcipher.Database database) onConfigure,
+  required Future<void> Function(sqlcipher.Database database, int version)
+      onCreate,
+  required Future<void> Function(
+    sqlcipher.Database database,
+    int oldVersion,
+    int newVersion,
+  ) onUpgrade,
+});
+typedef DatabaseSchemaInitializer = Future<bool> Function(
+  sqlcipher.Database database,
+);
 
 /// Offline-first SQLCipher store used by the app and Android proof.
 class EncryptedDatabase {
   static const fileName = 'tawasul_pro.sqlite';
 
   final DatabaseKeyStore _keyStore;
+  final DatabasesPathLoader _getDatabasesPath;
+  final RestoreMarkersHook? _checkRestoreMarkers;
+  final PendingRestoreHook? _applyPendingRestore;
+  final EncryptedDatabaseOpener _openDatabase;
+  final DatabaseSchemaInitializer? _initializeSchema;
   sqlcipher.Database? _database;
   String? _databasePath;
   bool _fts5Supported = false;
 
-  EncryptedDatabase({DatabaseKeyStore? keyStore})
-      : _keyStore = keyStore ?? DatabaseKeyStore();
+  EncryptedDatabase({
+    DatabaseKeyStore? keyStore,
+    DatabasesPathLoader? getDatabasesPath,
+    this._checkRestoreMarkers,
+    this._applyPendingRestore,
+    EncryptedDatabaseOpener? openDatabase,
+    this._initializeSchema,
+  })  : _keyStore = keyStore ?? DatabaseKeyStore(),
+        _getDatabasesPath = getDatabasesPath ?? sqlcipher.getDatabasesPath,
+        _openDatabase = openDatabase ?? _defaultOpenDatabase;
+
+  static Future<sqlcipher.Database> _defaultOpenDatabase(
+    String databasePath, {
+    required String password,
+    required int version,
+    required Future<void> Function(sqlcipher.Database database) onConfigure,
+    required Future<void> Function(sqlcipher.Database database, int version)
+        onCreate,
+    required Future<void> Function(
+      sqlcipher.Database database,
+      int oldVersion,
+      int newVersion,
+    ) onUpgrade,
+  }) {
+    return sqlcipher.openDatabase(
+      databasePath,
+      password: password,
+      version: version,
+      onConfigure: onConfigure,
+      onCreate: onCreate,
+      onUpgrade: onUpgrade,
+    );
+  }
+
+  bool get isOpen => _database != null;
 
   sqlcipher.Database get database {
     final value = _database;
@@ -43,21 +105,69 @@ class EncryptedDatabase {
       return databasePath;
     }
 
-    final directory = await sqlcipher.getDatabasesPath();
-    final filePath = path.join(directory, fileName);
-    final key = await _keyStore.loadOrCreate(databasePath: filePath);
-
-    _database = await sqlcipher.openDatabase(
-      filePath,
-      password: key,
-      version: DatabaseSchema.version,
-      onConfigure: (database) async {
-        await database.execute('PRAGMA foreign_keys = ON');
+    final filePath = await runStartupStage<String>(
+      StartupStage.dbPath,
+      () async {
+        final directory = await _getDatabasesPath();
+        return path.join(directory, fileName);
       },
-      onCreate: DatabaseSchema.create,
-      onUpgrade: DatabaseSchema.upgrade,
     );
-    _databasePath = filePath;
+
+    final checkRestoreMarkers = _checkRestoreMarkers;
+    if (checkRestoreMarkers != null) {
+      await runStartupStage<void>(
+        StartupStage.restoreMarkers,
+        () => checkRestoreMarkers(filePath),
+      );
+    }
+
+    final key = await runStartupStage<String>(
+      StartupStage.key,
+      () => _keyStore.loadOrCreate(databasePath: filePath),
+    );
+
+    final applyPendingRestore = _applyPendingRestore;
+    if (applyPendingRestore != null) {
+      await runStartupStage<void>(
+        StartupStage.pendingRestore,
+        () => applyPendingRestore(filePath, key),
+      );
+    }
+
+    try {
+      final opened = await runStartupStage<sqlcipher.Database>(
+        StartupStage.open,
+        () => _openDatabase(
+          filePath,
+          password: key,
+          version: DatabaseSchema.version,
+          onConfigure: (database) async {
+            await database.execute('PRAGMA foreign_keys = ON');
+          },
+          onCreate: DatabaseSchema.create,
+          onUpgrade: DatabaseSchema.upgrade,
+        ),
+      );
+      _database = opened;
+      _databasePath = filePath;
+
+      final initializeSchema = _initializeSchema ?? _defaultInitializeSchema;
+      _fts5Supported = await runStartupStage<bool>(
+        StartupStage.schema,
+        () => initializeSchema(opened),
+      );
+      return filePath;
+    } catch (_) {
+      try {
+        await close();
+      } catch (_) {
+        // Preserve the original startup failure if closing also fails.
+      }
+      rethrow;
+    }
+  }
+
+  Future<bool> _defaultInitializeSchema(sqlcipher.Database database) async {
     await DatabaseSchema.ensureImportSchema(database);
     await DatabaseSchema.ensureWorkflowSchema(database);
     // Sprint 1 upgrade: run inside one transaction so the trust CHECK
@@ -68,8 +178,7 @@ class EncryptedDatabase {
       await DatabaseSchema.ensureSoftMergeSchema(transaction);
     });
     await _ensureSprint3ACategoriesPostOpen();
-    _fts5Supported = await DatabaseSchema.ensureSearchSchema(database);
-    return filePath;
+    return DatabaseSchema.ensureSearchSchema(database);
   }
 
   Future<void> _ensureSprint3ACategoriesPostOpen() async {
