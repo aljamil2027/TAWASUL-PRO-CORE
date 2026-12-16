@@ -49,16 +49,13 @@ class EncryptedDatabase {
   EncryptedDatabase({
     DatabaseKeyStore? keyStore,
     DatabasesPathLoader? getDatabasesPath,
-    RestoreMarkersHook? checkRestoreMarkers,
-    PendingRestoreHook? applyPendingRestore,
+    this._checkRestoreMarkers,
+    this._applyPendingRestore,
     EncryptedDatabaseOpener? openDatabase,
-    DatabaseSchemaInitializer? initializeSchema,
+    this._initializeSchema,
   })  : _keyStore = keyStore ?? DatabaseKeyStore(),
         _getDatabasesPath = getDatabasesPath ?? sqlcipher.getDatabasesPath,
-        _checkRestoreMarkers = checkRestoreMarkers,
-        _applyPendingRestore = applyPendingRestore,
-        _openDatabase = openDatabase ?? _defaultOpenDatabase,
-        _initializeSchema = initializeSchema;
+        _openDatabase = openDatabase ?? _defaultOpenDatabase;
 
   static Future<sqlcipher.Database> _defaultOpenDatabase(
     String databasePath, {

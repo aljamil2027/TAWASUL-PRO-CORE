@@ -193,7 +193,7 @@ void main() {
   testWidgets('Copy code writes only the safe stage code to the clipboard', (tester) async {
     String? copiedText;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(SystemChannels.clipboard, (call) async {
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.setData') {
         final Object? rawArgs = call.arguments;
         if (rawArgs is Map<Object?, Object?>) {
@@ -207,7 +207,7 @@ void main() {
     });
     addTearDown(() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(SystemChannels.clipboard, null);
+          .setMockMethodCallHandler(SystemChannels.platform, null);
     });
 
     for (final stage in <StartupStage>[StartupStage.key, StartupStage.dbPath]) {
