@@ -76,7 +76,7 @@ emulator_port="${ANDROID_EMULATOR_PORT:-5554}"
 avd_data_size="${TAWASUL_AVD_DATA_SIZE:-2G}"
 android_arch="${TAWASUL_ANDROID_ARCH:-x86_64}"
 launch_timeout="${TAWASUL_LAUNCH_TIMEOUT_SECONDS:-60}"
-system_image="system-images;android-${api_level};google_apis;${android_arch}"
+system_image="system-images;android-${api_level};default;${android_arch}"
 serial="emulator-${emulator_port}"
 
 sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
@@ -183,11 +183,24 @@ if [[ -z "$adb" || -z "$emulator" ]]; then
   exit 2
 fi
 
+kvm_info="$(ls -la /dev/kvm 2>&1 || true)"
+printf 'KVM device check: %s\n' "$kvm_info"
+if [[ -e /dev/kvm && ( ! -r /dev/kvm || ! -w /dev/kvm ) ]]; then
+  if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+    echo 'Enabling /dev/kvm access via sudo chmod 666...'
+    sudo -n chmod 666 /dev/kvm || true
+    kvm_info="$(ls -la /dev/kvm 2>&1 || true)"
+    printf 'KVM device after chmod: %s\n' "$kvm_info"
+  fi
+fi
+
 if [[ -r /dev/kvm && -w /dev/kvm ]]; then
   echo 'KVM acceleration: available'
+  kvm_mode='kvm'
   emulator_acceleration=()
 else
   echo 'KVM acceleration: unavailable; using software acceleration'
+  kvm_mode='tcg'
   export ANDROID_I_WANT_MY_TCG=yes
   emulator_acceleration=(-accel off)
 fi
@@ -338,9 +351,9 @@ install_apk() {
     # deadlocks when system_server/installd is busy under software emulation.
     set +e
     if [[ "$mode" == 'replace' ]]; then
-      timeout --foreground --kill-after=15s 240s "$adb" -s "$serial" install -r --no-streaming "$apk_path" >"$install_log" 2>&1
+      timeout --foreground --kill-after=15s 360s "$adb" -s "$serial" install -r --no-streaming "$apk_path" >"$install_log" 2>&1
     else
-      timeout --foreground --kill-after=15s 240s "$adb" -s "$serial" install --no-streaming "$apk_path" >"$install_log" 2>&1
+      timeout --foreground --kill-after=15s 360s "$adb" -s "$serial" install --no-streaming "$apk_path" >"$install_log" 2>&1
     fi
     status=$?
     set -e
@@ -356,16 +369,18 @@ install_apk() {
       attempt=$((attempt + 1))
       continue
     fi
-    local fail_body pm_log
+    local fail_body pm_log pm_path_out
     fail_body="$(cat "$install_log" 2>/dev/null || true)"
     if [[ -z "${fail_body//[$' \t\r\n']/}" ]]; then
-      fail_body="status=${status} bytes=${apk_bytes} (empty install log)"
+      fail_body="status=${status} bytes=${apk_bytes} image=${system_image} accel=${kvm_mode} kvm=${kvm_info} (empty install log)"
     else
-      fail_body="status=${status} bytes=${apk_bytes}"$'\n'"${fail_body}"
+      fail_body="status=${status} bytes=${apk_bytes} image=${system_image} accel=${kvm_mode} kvm=${kvm_info}"$'\n'"${fail_body}"
     fi
+    pm_path_out="$(timeout 10s "$adb" -s "$serial" shell pm path "$package" 2>&1 | tr -d '\r' || true)"
+    fail_body+=$'\n'"--- pm path ---"$'\n'"${pm_path_out:-(not installed)}"
     fail_body+=$'\n'"--- adb devices ---"$'\n'"$(timeout 10s "$adb" devices -l 2>&1 | tr -d '\r' || true)"
     fail_body+=$'\n'"--- df ---"$'\n'"$(timeout 10s "$adb" -s "$serial" shell df -h /data /data/local/tmp 2>&1 | tr -d '\r' || true)"
-    pm_log="$(timeout 10s "$adb" -s "$serial" logcat -d -v brief 2>/dev/null | grep -iE 'PackageManager|PackageInstaller|installd|Verifier|SystemServer|Fatal|ANR in' | tail -n 25 || true)"
+    pm_log="$(timeout 10s "$adb" -s "$serial" logcat -d -v brief 2>/dev/null | grep -iE 'PackageManager|PackageInstaller|installd|dex2oat|DexOpt|DexInv|Verifier|SystemServer|Fatal|ANR in' | grep -vF 'Cannot whitelist unknown permission' | tail -n 30 || true)"
     fail_body+=$'\n'"--- install logcat ---"$'\n'"${pm_log:-(none)}"
     emit_error_annotation "APK install failed (${label})" "$fail_body"
     return "$status"
@@ -698,6 +713,7 @@ PYHDR
 }
 
 # A.1: Clean install release smoke test on candidate APK.
+record_summary "EMULATOR_ENV image=${system_image} accel=${kvm_mode}"
 current_stage='clean_uninstall'
 "$adb" -s "$serial" uninstall "$package" >/dev/null 2>&1 || true
 current_stage='clean_install'
