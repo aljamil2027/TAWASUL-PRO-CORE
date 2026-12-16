@@ -651,27 +651,77 @@ jobs:
           python3 tool/build_release_apk.py --target-platform android-x64 --label candidate-x86_64
           cp build/app/outputs/flutter-apk/app-release.apk "$APK_OUT_DIR/candidate-release-x86_64.apk"
 
+      - name: Build baseline release APK (x86_64) from worktree
+        if: steps.gate.outputs.should_run == 'true'
+        env:
+          TAWASUL_RELEASE_KEYSTORE_PATH: ${{ runner.temp }}/tawasul-pro-release.p12
+          TAWASUL_RELEASE_KEYSTORE_ALIAS: ${{ secrets.TAWASUL_RELEASE_KEYSTORE_ALIAS }}
+          TAWASUL_RELEASE_STORE_PASSWORD: ${{ secrets.TAWASUL_RELEASE_STORE_PASSWORD }}
+          TAWASUL_RELEASE_KEY_PASSWORD: ${{ secrets.TAWASUL_RELEASE_KEY_PASSWORD }}
+          BASELINE_SHA: ${{ steps.gate.outputs.baseline_sha }}
+          BASELINE_DIR: ${{ runner.temp }}/tawasul-baseline-worktree
+          APK_OUT_DIR: ${{ runner.temp }}/tawasul-gate-apks
+        run: |
+          set -euo pipefail
+          mkdir -p "$APK_OUT_DIR"
+          git worktree remove --force "$BASELINE_DIR" >/dev/null 2>&1 || true
+          rm -rf -- "$BASELINE_DIR"
+          git worktree add --detach "$BASELINE_DIR" "$BASELINE_SHA"
+          (
+            cd "$BASELINE_DIR"
+            ./tool/bootstrap_android.sh
+            flutter pub get
+            ./tool/align_android_compile_sdk.sh
+          )
+          python3 tool/build_release_apk.py --target-platform android-x64 --cwd "$BASELINE_DIR" --label baseline-x86_64
+          cp "$BASELINE_DIR/build/app/outputs/flutter-apk/app-release.apk" "$APK_OUT_DIR/baseline-release-x86_64.apk"
+
+      - name: Remove baseline worktree
+        if: always() && steps.gate.outputs.should_run == 'true'
+        env:
+          BASELINE_DIR: ${{ runner.temp }}/tawasul-baseline-worktree
+        run: |
+          git worktree remove --force "$BASELINE_DIR" >/dev/null 2>&1 || true
+          rm -rf -- "$BASELINE_DIR"
+
       - name: Remove release keystore before emulator run
         if: always() && steps.gate.outputs.should_run == 'true'
         env:
           TAWASUL_RELEASE_KEYSTORE_PATH: ${{ runner.temp }}/tawasul-pro-release.p12
         run: rm -f -- "$TAWASUL_RELEASE_KEYSTORE_PATH"
 
-      - name: Verify candidate x86_64 APK signer and SQLCipher library
+      - name: Verify baseline and candidate x86_64 APK signers and SQLCipher library
         if: steps.gate.outputs.should_run == 'true'
         env:
           APK_OUT_DIR: ${{ runner.temp }}/tawasul-gate-apks
+          BASELINE_SHA: ${{ steps.gate.outputs.baseline_sha }}
         run: |
           set -euo pipefail
+          pinned='44c9d67696f55b10b7359d6e62d6e6a0baa8b7d8b0b051b77269e30c4b5cee1a'
           notice_file=/tmp/tawasul-x64-verify-notice.txt
-          rm -f "$notice_file"
+          rm -f "$notice_file" /tmp/tawasul-baseline-digest.txt /tmp/tawasul-candidate-digest.txt
+          printf 'baseline_sha=%s\n' "$BASELINE_SHA" >> "$notice_file"
+          python3 tool/verify_release_apk.py \
+            --apk "$APK_OUT_DIR/baseline-release-x86_64.apk" \
+            --required-lib lib/x86_64/libsqlcipher.so \
+            --expected-sha256 "$pinned" \
+            --label baseline-x86_64 \
+            --digest-out /tmp/tawasul-baseline-digest.txt \
+            --notice-out "$notice_file"
           python3 tool/verify_release_apk.py \
             --apk "$APK_OUT_DIR/candidate-release-x86_64.apk" \
             --required-lib lib/x86_64/libsqlcipher.so \
-            --expected-sha256 44c9d67696f55b10b7359d6e62d6e6a0baa8b7d8b0b051b77269e30c4b5cee1a \
+            --expected-sha256 "$pinned" \
             --label candidate-x86_64 \
             --digest-out /tmp/tawasul-candidate-digest.txt \
             --notice-out "$notice_file"
+          baseline_digest="$(tr -d '\r\n' < /tmp/tawasul-baseline-digest.txt)"
+          candidate_digest="$(tr -d '\r\n' < /tmp/tawasul-candidate-digest.txt)"
+          if [[ "$baseline_digest" != "$pinned" || "$candidate_digest" != "$pinned" || "$baseline_digest" != "$candidate_digest" ]]; then
+            echo '::error title=APK signer mismatch::Baseline and candidate x86_64 APKs do not share the pinned signer SHA-256 digest.'
+            exit 1
+          fi
+          printf 'signer_same=true pinned_match=true\n' >> "$notice_file"
           python3 - <<'PYR8' >> "$notice_file"
           from pathlib import Path
           import re
@@ -696,7 +746,7 @@ jobs:
           escaped=${escaped//$'\n'/'%0A'}
           echo "::notice title=Release x86_64 APK verification::${escaped}"
 
-      - name: Run release emulator smoke gate
+      - name: Run release emulator smoke and upgrade gate
         if: steps.gate.outputs.should_run == 'true'
         env:
           APK_OUT_DIR: ${{ runner.temp }}/tawasul-gate-apks
@@ -706,6 +756,8 @@ jobs:
           rm -f "$summary_file"
           ./tool/run_release_emulator_gate.sh \
             --candidate-apk "$APK_OUT_DIR/candidate-release-x86_64.apk" \
+            --baseline-apk "$APK_OUT_DIR/baseline-release-x86_64.apk" \
+            --signer-same true \
             --summary-out "$summary_file"
           body="$(cat "$summary_file")"
           escaped=${body//'%'/'%25'}

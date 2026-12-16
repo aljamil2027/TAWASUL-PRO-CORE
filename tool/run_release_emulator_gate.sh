@@ -2,25 +2,37 @@
 set -eu
 
 # Boots a non-Play Google-APIs x86_64 emulator (reusing the proven setup from
-# tool/run_android_proof.sh) and verifies a signed release APK reaches the
-# Arabic home screen with zero fatal exceptions.
+# tool/run_android_proof.sh), verifies a signed candidate release APK reaches
+# the Arabic home screen with zero fatal exceptions, and (when --baseline-apk
+# is provided) verifies an in-place upgrade preserves the encrypted database.
 
 usage() {
   cat >&2 <<'EOF'
-Usage: tool/run_release_emulator_gate.sh --candidate-apk <path> [--package <id>] [--activity <name>] [--summary-out <path>]
+Usage: tool/run_release_emulator_gate.sh --candidate-apk <path> [--baseline-apk <path>] [--signer-same <true|false>] [--package <id>] [--activity <name>] [--summary-out <path>]
 EOF
   exit 2
 }
 
 candidate_apk=''
+baseline_apk=''
+signer_same='false'
 package='com.tawasulpro.tawasul_pro'
 activity='.MainActivity'
+db_file_name='tawasul_pro.sqlite'
 summary_out=''
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --candidate-apk)
       candidate_apk="${2:-}"
+      shift 2
+      ;;
+    --baseline-apk)
+      baseline_apk="${2:-}"
+      shift 2
+      ;;
+    --signer-same)
+      signer_same="${2:-}"
       shift 2
       ;;
     --package)
@@ -45,6 +57,17 @@ done
 if [[ -z "$candidate_apk" || ! -f "$candidate_apk" ]]; then
   echo "Candidate APK is required and must exist: ${candidate_apk}" >&2
   usage
+fi
+
+if [[ -n "$baseline_apk" ]]; then
+  if [[ ! -f "$baseline_apk" ]]; then
+    echo "Baseline APK does not exist: ${baseline_apk}" >&2
+    usage
+  fi
+  if [[ "$signer_same" != 'true' ]]; then
+    echo 'Baseline upgrade test requires --signer-same true (verified prior to launch).' >&2
+    exit 2
+  fi
 fi
 
 api_level="${TAWASUL_ANDROID_API_LEVEL:-29}"
@@ -317,11 +340,12 @@ dump_failure_diagnostics() {
     echo '--- focus ---'
     "$adb" -s "$serial" shell "dumpsys window windows 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp'" 2>/dev/null | tr -d '\r' | head -n 6 || true
     echo '--- ui nodes ---'
-    python3 - "$dump_file" <<'PYUI' || true
+    python3 - "$dump_file" "$package" <<'PYUI' || true
 from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
 p = Path(sys.argv[1])
+target_pkg = sys.argv[2]
 if not p.is_file() or p.stat().st_size == 0:
     print('(no dump xml)')
     raise SystemExit(0)
@@ -336,7 +360,7 @@ for node in root.iter('node'):
     desc = (node.attrib.get('content-desc') or '').strip()
     pkg = (node.attrib.get('package') or '').strip()
     cls = (node.attrib.get('class') or '').split('.')[-1]
-    if text or desc or pkg == 'com.tawasulpro.tawasul_pro':
+    if text or desc or pkg == target_pkg:
         print(f'[{pkg}] {cls} text={text!r} desc={desc!r}')
         count += 1
         if count >= 25:
@@ -493,8 +517,114 @@ launch_and_verify_home() {
   return 1
 }
 
+ensure_adb_root() {
+  local uid
+  uid="$("$adb" -s "$serial" shell id -u 2>/dev/null | tr -d '\r' || true)"
+  if [[ "$uid" == '0' ]]; then
+    return 0
+  fi
+  echo 'Enabling adb root on non-Play Google-APIs emulator...'
+  "$adb" -s "$serial" root
+  sleep 2
+  timeout --foreground --kill-after=10s 60s "$adb" -s "$serial" wait-for-device
+  for _ in $(seq 1 20); do
+    uid="$("$adb" -s "$serial" shell id -u 2>/dev/null | tr -d '\r' || true)"
+    if [[ "$uid" == '0' ]]; then
+      echo 'adb root active (uid=0).'
+      return 0
+    fi
+    sleep 1
+  done
+  emit_error_annotation 'adb root failed' "Expected uid=0 after adb root, got uid=${uid:-unknown}"
+  return 1
+}
+
+inspect_encrypted_db() {
+  local phase="$1"
+  local db_dir="/data/user/0/${package}/databases"
+  local db_path="${db_dir}/${db_file_name}"
+  local header_bin="${TMPDIR:-/tmp}/tawasul-db-header-${phase}.bin"
+  local db_size header_sha256
+
+  if ! "$adb" -s "$serial" shell "test -f '${db_path}'" >/dev/null 2>&1; then
+    local listing
+    listing="$("$adb" -s "$serial" shell "ls -la '${db_dir}'" 2>&1 | tr -d '\r' || true)"
+    emit_error_annotation "Missing database (${phase})" "Expected ${db_path}. Directory listing: ${listing}"
+    return 1
+  fi
+
+  db_size="$("$adb" -s "$serial" shell "stat -c %s '${db_path}'" | tr -d '\r')"
+  if [[ ! "$db_size" =~ ^[0-9]+$ || "$db_size" -lt 16 ]]; then
+    emit_error_annotation "Invalid database size (${phase})" "file=${db_file_name} size=${db_size}"
+    return 1
+  fi
+
+  rm -f "$header_bin"
+  "$adb" -s "$serial" exec-out "dd if='${db_path}' bs=1 count=16 2>/dev/null" >"$header_bin"
+  header_sha256="$(python3 - "$header_bin" <<'PYHDR'
+import hashlib
+from pathlib import Path
+import sys
+data = Path(sys.argv[1]).read_bytes()
+if len(data) != 16:
+    raise SystemExit(f'Expected 16 header bytes, read {len(data)}.')
+if data.hex() == '53514c69746520666f726d6174203300':
+    raise SystemExit('Database starts with plaintext SQLite header (53514c69746520666f726d6174203300)!')
+print(hashlib.sha256(data).hexdigest())
+PYHDR
+)"
+  rm -f "$header_bin"
+  if [[ -z "$header_sha256" ]]; then
+    emit_error_annotation "Database header check failed (${phase})" "Failed to hash first 16 bytes of ${db_file_name}"
+    return 1
+  fi
+
+  printf 'DB_INSPECT phase=%s file=%s size=%s header_sha256=%s plaintext_header=false\n' \
+    "$phase" "$db_file_name" "$db_size" "$header_sha256" >&2
+  printf '%s %s\n' "$db_size" "$header_sha256"
+}
+
 # A.1: Clean install release smoke test on candidate APK.
 "$adb" -s "$serial" uninstall "$package" >/dev/null 2>&1 || true
 install_apk 'candidate-clean' "$candidate_apk" 'fresh'
 launch_and_verify_home 'clean'
 record_summary 'RELEASE_SMOKE clean=ok'
+
+# A.2: In-place upgrade test (baseline -> adb install -r candidate).
+if [[ -n "$baseline_apk" ]]; then
+  echo '=== Starting A.2 in-place upgrade test ==='
+  "$adb" -s "$serial" shell am force-stop "$package" >/dev/null 2>&1 || true
+  "$adb" -s "$serial" uninstall "$package"
+  remaining_pkg="$("$adb" -s "$serial" shell pm path "$package" 2>/dev/null | tr -d '\r' || true)"
+  if [[ -n "$remaining_pkg" ]]; then
+    emit_error_annotation 'Uninstall check failed' "Package still present before baseline install: ${remaining_pkg}"
+    exit 1
+  fi
+
+  install_apk 'baseline' "$baseline_apk" 'fresh'
+  launch_and_verify_home 'baseline'
+  "$adb" -s "$serial" shell am force-stop "$package"
+  sleep 2
+
+  ensure_adb_root
+  pre_info="$(inspect_encrypted_db 'pre_upgrade')"
+  read -r pre_size pre_header_sha256 <<< "$pre_info"
+
+  install_apk 'candidate-upgrade' "$candidate_apk" 'replace'
+  launch_and_verify_home 'upgrade_candidate'
+  "$adb" -s "$serial" shell am force-stop "$package"
+  sleep 2
+
+  ensure_adb_root
+  post_info="$(inspect_encrypted_db 'post_upgrade')"
+  read -r post_size post_header_sha256 <<< "$post_info"
+
+  if [[ "$pre_header_sha256" != "$post_header_sha256" ]]; then
+    emit_error_annotation 'Upgrade DB header mismatch' \
+      "file=${db_file_name} pre_sha256=${pre_header_sha256} post_sha256=${post_header_sha256}"
+    exit 1
+  fi
+
+  record_summary "UPGRADE_DB file=${db_file_name} pre_size=${pre_size} post_size=${post_size} header_sha256=${post_header_sha256} plaintext_header=false"
+  record_summary 'UPGRADE_TEST signer_same=true db_preserved=true home_reached=true'
+fi
