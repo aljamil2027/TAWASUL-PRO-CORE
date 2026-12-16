@@ -329,16 +329,18 @@ install_apk() {
 dump_failure_diagnostics() {
   local phase="$1"
   local reason="$2"
+  local extra="${3:-}"
   local logcat_file="${TMPDIR:-/tmp}/tawasul-logcat-${phase}.txt"
   local dump_file="${TMPDIR:-/tmp}/tawasul-dump-${phase}.xml"
   local diag_file="${TMPDIR:-/tmp}/tawasul-diag-${phase}.txt"
 
   "$adb" -s "$serial" logcat -d -v brief >"$logcat_file" 2>/dev/null || true
   {
-    echo "phase=${phase} reason=${reason}"
+    echo "phase=${phase} reason=${reason} ${extra}"
     echo "pid=$(get_app_pid || true)"
     echo '--- focus ---'
-    "$adb" -s "$serial" shell "dumpsys window windows 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp'" 2>/dev/null | tr -d '\r' | head -n 6 || true
+    "$adb" -s "$serial" shell "dumpsys window displays 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp'" 2>/dev/null | tr -d '\r' | head -n 4 || true
+    "$adb" -s "$serial" shell "dumpsys activity activities 2>/dev/null | grep -E 'mResumedActivity|topResumedActivity'" 2>/dev/null | tr -d '\r' | head -n 4 || true
     echo '--- ui nodes ---'
     python3 - "$dump_file" "$package" <<'PYUI' || true
 from pathlib import Path
@@ -369,7 +371,7 @@ if count == 0:
     print('(no matching nodes)')
 PYUI
     echo '--- filtered logcat (synthetic CI data only) ---'
-    grep -E "AndroidRuntime|FATAL|Fatal signal|flutter|sqlcipher|SQLCipher|SQLite|zetetic|KeyStore|SecureStorage|${package}|UnsatisfiedLinkError|NoClassDefFoundError|ClassNotFoundException|MissingPluginException" "$logcat_file" | tail -n 60 || echo '(no matching logcat lines)'
+    grep -E "AndroidRuntime|FATAL|Fatal signal|ANR in|uiautomator|flutter|sqlcipher|SQLCipher|SQLite|zetetic|KeyStore|SecureStorage|${package}|UnsatisfiedLinkError|NoClassDefFoundError|ClassNotFoundException|MissingPluginException" "$logcat_file" | tail -n 60 || echo '(no matching logcat lines)'
   } >"$diag_file"
 
   cat "$diag_file" >&2
@@ -447,7 +449,8 @@ launch_and_verify_home() {
   local logcat_file="${TMPDIR:-/tmp}/tawasul-logcat-${phase}.txt"
   local dump_file="${TMPDIR:-/tmp}/tawasul-dump-${phase}.xml"
   local remote_dump='/data/local/tmp/tawasul_window_dump.xml'
-  local start_ts deadline now pid dump_out ui_state saw_pid
+  local start_ts deadline display_deadline now pid dump_out ui_state saw_pid
+  local last_dump_status='none' last_dump_out='none' dump_attempts=0 dump_status=0
 
   echo "=== Launching ${package}/${activity} (${phase}) ==="
   "$adb" -s "$serial" logcat -c >/dev/null 2>&1 || true
@@ -456,10 +459,34 @@ launch_and_verify_home() {
 
   start_ts=$SECONDS
   deadline=$((start_ts + launch_timeout))
+  display_deadline=$((start_ts + 25))
   saw_pid=''
   rm -f "$dump_file" "$logcat_file"
 
-  sleep 3
+  # Let the activity finish its initial draw before spawning uiautomator's
+  # app_process JVM, which otherwise competes with cold start under TCG.
+  while (( SECONDS <= display_deadline )); do
+    sleep 2
+    pid="$(get_app_pid)"
+    if [[ -n "$pid" ]]; then
+      saw_pid="$pid"
+    fi
+    "$adb" -s "$serial" logcat -d -v brief >"$logcat_file" 2>/dev/null || true
+    if ! check_logcat_fatal "$logcat_file" "$pid"; then
+      dump_failure_diagnostics "$phase" 'fatal_exception_in_logcat'
+      return 1
+    fi
+    if grep -Fq "Displayed ${package}/" "$logcat_file"; then
+      echo "[t=$((SECONDS - start_ts))s] Activity displayed (pid=${pid:-none}); waiting 3s for startup settle."
+      sleep 3
+      break
+    fi
+    if [[ -n "$saw_pid" && -z "$pid" ]]; then
+      dump_failure_diagnostics "$phase" 'process_died_before_display'
+      return 1
+    fi
+  done
+
   while (( SECONDS <= deadline )); do
     now=$((SECONDS - start_ts))
     pid="$(get_app_pid)"
@@ -473,16 +500,19 @@ launch_and_verify_home() {
       return 1
     fi
 
+    dump_attempts=$((dump_attempts + 1))
     "$adb" -s "$serial" shell rm -f "$remote_dump" >/dev/null 2>&1 || true
     set +e
-    dump_out="$(timeout --foreground --kill-after=5s 15s "$adb" -s "$serial" shell uiautomator dump "$remote_dump" 2>&1 | tr -d '\r')"
+    dump_out="$(timeout --foreground --kill-after=5s 45s "$adb" -s "$serial" shell uiautomator dump "$remote_dump" 2>&1 | tr -d '\r')"
     dump_status=$?
     set -e
+    last_dump_status="$dump_status"
+    last_dump_out="${dump_out//$'\n'/ | }"
 
     if [[ "$dump_status" -eq 0 ]]; then
       "$adb" -s "$serial" exec-out cat "$remote_dump" >"$dump_file" 2>/dev/null || true
       ui_state="$(inspect_ui_dump "$dump_file")"
-      echo "[t=${now}s] pid=${pid:-none} ${ui_state}"
+      echo "[t=${now}s] attempt=${dump_attempts} pid=${pid:-none} dump_bytes=$(wc -c < "$dump_file" | tr -d ' ') ${ui_state}"
       if [[ "$ui_state" == STATE=HOME* ]]; then
         # Confirm process is still alive and logcat remains free of fatal exceptions.
         pid="$(get_app_pid)"
@@ -503,7 +533,7 @@ launch_and_verify_home() {
         return 1
       fi
     else
-      echo "[t=${now}s] pid=${pid:-none} uiautomator dump status=${dump_status}: ${dump_out}"
+      echo "[t=${now}s] attempt=${dump_attempts} pid=${pid:-none} uiautomator dump status=${dump_status}: ${last_dump_out}"
     fi
 
     if [[ -n "$saw_pid" && -z "$pid" ]]; then
@@ -513,7 +543,7 @@ launch_and_verify_home() {
     sleep 3
   done
 
-  dump_failure_diagnostics "$phase" "timeout_after_${launch_timeout}s"
+  dump_failure_diagnostics "$phase" "timeout_after_${launch_timeout}s" "attempts=${dump_attempts} last_dump_status=${last_dump_status} last_dump_out=${last_dump_out}"
   return 1
 }
 
