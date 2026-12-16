@@ -386,7 +386,29 @@ jobs:
           TAWASUL_RELEASE_KEYSTORE_ALIAS: ${{ secrets.TAWASUL_RELEASE_KEYSTORE_ALIAS }}
           TAWASUL_RELEASE_STORE_PASSWORD: ${{ secrets.TAWASUL_RELEASE_STORE_PASSWORD }}
           TAWASUL_RELEASE_KEY_PASSWORD: ${{ secrets.TAWASUL_RELEASE_KEY_PASSWORD }}
-        run: flutter build apk --release --target-platform android-arm64
+        run: |
+          python3 - <<'PYBUILD'
+          import os
+          import subprocess
+          import sys
+
+          result = subprocess.run(
+              ['flutter', 'build', 'apk', '--release', '--target-platform', 'android-arm64'],
+              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace',
+          )
+          output = result.stdout
+          for name in ('TAWASUL_RELEASE_KEYSTORE_PATH', 'TAWASUL_RELEASE_KEYSTORE_ALIAS',
+                       'TAWASUL_RELEASE_STORE_PASSWORD', 'TAWASUL_RELEASE_KEY_PASSWORD'):
+              value = os.environ.get(name)
+              if value:
+                  output = output.replace(value, '***')
+          print(output, end='')
+          if result.returncode:
+              lines = [line for line in output.splitlines() if 'password' not in line.lower()]
+              details = '\n'.join(lines[-40:]).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print('::error title=Release build failure::' + details)
+          sys.exit(result.returncode)
+          PYBUILD
 
       - name: Verify release APK signer
         run: |
