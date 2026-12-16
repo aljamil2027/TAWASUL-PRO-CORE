@@ -56,7 +56,7 @@ for name in ('android/app/build.gradle.kts', 'android/app/build.gradle'):
     if signing_marker not in text:
         if name.endswith('.kts'):
             preamble = """// TAWASUL permanent release signing
-val tawasulProperties = java.util.Properties()
+val tawasulProperties = Properties()
 val tawasulPropertiesFile = rootProject.file("key.properties")
 if (tawasulPropertiesFile.isFile) {
     tawasulPropertiesFile.inputStream().use { tawasulProperties.load(it) }
@@ -128,6 +128,8 @@ gradle.taskGraph.whenReady {
     }
 """
             assignment = 'signingConfig signingConfigs.release'
+        if name.endswith('.kts'):
+            text = 'import java.util.Properties\n\n' + text
         if text.count('android {') != 1 or not re.search(r'(?m)^\s*buildTypes\s*\{', text):
             raise SystemExit(f'Unrecognized Android Gradle template: {name}')
         text = text.replace('android {', preamble + 'android {\n' + config, 1)
